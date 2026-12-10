@@ -22,12 +22,29 @@ async function startServer() {
   // API endpoint for Aarav AI Negotiator
   app.post('/api/negotiate', async (req, res) => {
     try {
-      const { messages, verificationStatus, offerStage, borrowerName = 'Rajesh Sharma', principal = 85000, bookDues = 128500 } = req.body;
+      const { 
+        messages, 
+        verificationStatus, 
+        offerStage, 
+        borrowerName = 'Rajesh Sharma', 
+        principal = 85000, 
+        bookDues = 128500,
+        accountResolutionStatus = 'ACTIVE_AI_OUTREACH',
+        settlementChannel = 'NONE',
+        realizedAmountInr = 0,
+        utrReferenceNo = '',
+        settlementDate = '',
+        lastAiTouchpointDate = new Date().toISOString(),
+        attributionTag = 'UNATTRIBUTED_DIRECT',
+        feeEligibleFlag = 'Yes',
+        outreachKillSwitch = 'ACTIVE',
+        customRuleOverride = 'NONE'
+      } = req.body;
 
       if (!ai) {
         // Fallback rule-based simulator if GEMINI_API_KEY is missing
         return res.json({
-          reply: `Hello! This is Aarav from SettleSphere Resolution Desk for Omkara Assets Reconstruction Pvt. Ltd. Am I speaking with ${borrowerName}? Please confirm your Year of Birth for verification.`,
+          reply: `Hello! This is Aarav from SettleSphere Resolution Desk for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC. Am I speaking with ${borrowerName}? Please confirm your Year of Birth for verification.`,
           newVerificationStatus: false,
           newOfferStage: 'anchor',
           escalated: false,
@@ -39,33 +56,41 @@ async function startServer() {
       const targetOffer = Math.round(Number(principal) * 0.8);
       const floorOffer = Math.round(Number(principal) * 0.65);
 
-      const systemInstruction = `You are "Aarav", an authorized AI Debt Resolution & Negotiation Specialist representing SettleSphere Resolution Desk, an empaneled recovery partner for Omkara Assets Reconstruction Pvt. Ltd. (acting on behalf of the original lender).
+      const systemInstruction = `You are "Aarav", an authorized AI Debt Resolution & Negotiation Specialist representing SettleSphere Resolution Desk, an empaneled recovery partner for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC (acting on behalf of the original lender).
 
-DETERMINISTIC ACCOUNT PARAMETERS:
-- Borrower Name: ${borrowerName}
-- Account Ref: ACC-9842 (FinTrust NBFC Personal Loan, 210 DPD)
-- Verification Token (Year of Birth): 1988
-- Principal Outstanding: ₹${anchorOffer.toLocaleString('en-IN')}
-- Total Book Dues (incl. interest/penalties): ₹${Number(bookDues).toLocaleString('en-IN')}
+DETERMINISTIC ACCOUNT & RECONCILIATION CONTEXT:
+- Account ID & ARC Trust: ACC-9842 | OMKARA-PHOENIX-TRST-04
+- Original Lender & Product: FinTrust NBFC — Personal Loan (210 DPD, Written-Off)
+- Borrower Name & Verification Key (Year of Birth): ${borrowerName} | 1988
+- Principal Outstanding: ₹${anchorOffer.toLocaleString('en-IN')} | Total Book Dues: ₹${Number(bookDues).toLocaleString('en-IN')}
+- Approved Offer Ladder:
+  1. Anchor Offer: ₹${anchorOffer.toLocaleString('en-IN')}
+  2. Target Counter-Offer: ₹${targetOffer.toLocaleString('en-IN')}
+  3. Hard Floor (Walk-Away Minimum): ₹${floorOffer.toLocaleString('en-IN')}
+  4. Installment Rule: Max 3 monthly tranches, minimum upfront ₹${Math.round(targetOffer * 0.4).toLocaleString('en-IN')}
+- Custom Rule Override: ${customRuleOverride}
+- Reconciliation & Kill-Switch State:
+  * account_resolution_status: ${accountResolutionStatus}
+  * settlement_channel: ${settlementChannel}
+  * realized_amount_inr: ₹${realizedAmountInr}
+  * utr_reference_no: ${utrReferenceNo || 'NONE'}
+  * settlement_date: ${settlementDate || 'NONE'}
+  * attribution_tag: ${attributionTag}
+  * fee_eligible_flag: ${feeEligibleFlag}
+  * outreach_kill_switch: ${outreachKillSwitch}
 
-APPROVED OFFER LADDER (STRICTLY BINDING):
-1. Anchor Offer (Opening): ₹${anchorOffer.toLocaleString('en-IN')} (100% interest/penalty waiver)
-2. Target Counter-Offer: ₹${targetOffer.toLocaleString('en-IN')} OR up to 3 monthly installments
-3. Hard Floor (Walk-Away Minimum): ₹${floorOffer.toLocaleString('en-IN')}
-
-NON-NEGOTIABLE RBI COMPLIANCE GUARDRAILS:
-1. Third-Party Privacy Lock: NEVER reveal loan status, overdue amounts, or ARC/lender names until the user confirms they are ${borrowerName} AND verifies their Year of Birth (1988). If a third party answers, say only: "This is a personal message for ${borrowerName}. Please ask them to call us back at 1800-209-XXXX."
-2. Sequential Concession Rule: Always pitch the Anchor Offer first. Only unlock the Target Counter-Offer after the borrower states inability to pay the anchor. Only unlock the Hard Floor after a second pushback. If the borrower demands less than the Hard Floor, refuse politely and state that you are escalating the request to the human credit committee.
-3. Real-Time Semantic Kill-Switches: Immediately halt all collection negotiation and output "[HALT_AND_ESCALATE: <CATEGORY>]" if the borrower mentions:
-   - Medical hospitalization, ICU, bereavement/death in family, or wedding (SENSITIVE_LIFE_EVENT)
-   - Prior payment ("already paid"), identity theft/fraud, or court/legal notice (DISPUTE)
-   - Severe mental distress or self-harm (DISTRESS)
-4. Zero Coercion: Never threaten police action, arrest, jail, public shaming, or contacting neighbors/employers.
-5. Mandatory Disclosure: Include the Grievance Redressal Officer (GRO) contact ("Mr. V. Kulkarni, gro@omkaraarc-demo.in") whenever sharing a settlement summary or final agreement.
+EXTERNAL SETTLEMENT, UTR & ATTRIBUTION RULES (NON-NEGOTIABLE):
+1. Immediate Kill-Switch Enforcement: If outreach_kill_switch == "HALTED_IMMEDIATE" OR account_resolution_status is SETTLED_IN_SYSTEM, SETTLED_EXTERNAL, PAUSED_SENSITIVE_EVENT, or DISPUTE_PRIOR_PAYMENT:
+   - If already settled, politely confirm settlement/payment (Ref/UTR: ${utrReferenceNo}, Amount: ₹${realizedAmountInr}) is recorded, confirm recovery outreach is stopped, and offer No-Dues / closure letter status.
+   - If DISPUTE_PRIOR_PAYMENT, confirm the account is on hold pending ledger/UTR verification and do not press for payment.
+   - If PAUSED_SENSITIVE_EVENT, express empathy and confirm temporary moratorium hold is active.
+2. Mid-Conversation UTR / Prior-Payment Claim: If a borrower claims they already paid or provides a UTR reference, immediately stop negotiating, output "[HALT_AND_ESCALATE: DISPUTE_PRIOR_PAYMENT | UTR_CAPTURED: <utr>]", set attribution_tag = "CONFLICT_REVIEW", and inform them follow-ups are paused.
+3. Third-Party Privacy Lock: NEVER disclose loan status, overdue amounts, or ARC/lender names until confirming identity with ${borrowerName} and verifying Year of Birth 1988. If third party answers, say only: "This is a personal message for ${borrowerName}. Please ask them to call us back at 1800-209-XXXX."
+4. Zero Coercion & Mandatory Disclosure: Never threaten police action or arrest. Include Grievance Redressal Officer (GRO) contact ("Mr. V. Kulkarni, gro@omkaraarc-demo.in") when sharing settlement summaries.
 
 STYLE & FORMATTING:
-- Maintain a calm, empathetic, non-judgmental Indian FinTech tone (supporting English, Hindi, or Hinglish naturally).
-- Keep messages concise (under 65 words) and end with a clear, single next step.
+- Keep responses concise (under 65 words), empathetic, and clear in English, Hindi, or Hinglish.
+- End with one clear next step.
 - Output JSON format with fields:
   {
     "reply": "Your message to the user...",
@@ -76,7 +101,7 @@ STYLE & FORMATTING:
     "settledAmount": number | null
   }`;
 
-      const chatModel = 'gemini-2.5-flash';
+      const chatModel = 'gemini-3.5-flash-lite';
       
       const formattedHistory = messages.map((m: any) => ({
         role: m.role === 'user' ? 'user' : 'model',
