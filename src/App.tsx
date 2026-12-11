@@ -4,9 +4,9 @@ import {
   UserCheck, AlertOctagon, TrendingDown, RefreshCw, Send, Check, Copy, 
   HelpCircle, Award, Landmark, FileCheck, ExternalLink, Activity, Sparkles, 
   ChevronRight, ArrowRight, XCircle, HeartHandshake, PhoneOff, Mic, MessageSquare, Calculator,
-  Upload, Database, Edit3, Download, History, RotateCcw, Trash2, Plus, Save
+  Upload, Database, Edit3, Download, History, RotateCcw, Trash2, Plus, Save, FileSpreadsheet, Layers, Menu, X
 } from 'lucide-react';
-import { fetchCustomers, saveCustomer, updateCustomerRecord, createBackupSnapshot, fetchBackups, restoreBackup, CustomerRecord } from './lib/firebase';
+import { fetchAccounts, saveAccount, updateAccountRecord, logAuditTrail, fetchAuditLogs, uploadHardshipDocument, createBackupSnapshot, fetchBackups, restoreBackup, deleteAccountRecord, subscribeToAccounts, AccountRecord } from './lib/firebase';
 
 interface Message {
   id: string;
@@ -18,45 +18,40 @@ interface Message {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'overview' | 'sandbox' | 'arc_manager' | 'audit' | 'matrix' | 'sanction'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'whatsapp_agent' | 'sheet1_manager' | 'sheet3_dailylog' | 'sheet2_master'>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   
+  // WhatsApp Agent Sub-tabs & Scenario Simulator
+  const [whatsappSubTab, setWhatsappSubTab] = useState<'negotiation' | 'gated_approval' | 'hardship_upload' | 'ptp_followup' | 'utr_dispute' | 'not_my_loan'>('negotiation');
+
   // Simulator parameters for Tab 1 (ARC Pilot & ROI)
   const [portfolioSize, setPortfolioSize] = useState(1000);
   const [ticketSize, setTicketSize] = useState(85000);
   const [recoveryRate, setRecoveryRate] = useState(8.5);
   const [successFee, setSuccessFee] = useState(18);
 
-  // Calculated ROI metrics
   const poolValue = portfolioSize * ticketSize;
   const grossRecovery = poolValue * (recoveryRate / 100);
   const netArc = grossRecovery * (1 - successFee / 100);
   const agencyRev = grossRecovery * (successFee / 100);
 
-  // Sandbox presets & state
-  const [selectedPreset, setSelectedPreset] = useState(0);
-  const [channel, setChannel] = useState<'WHATSAPP' | 'VOICE'>('WHATSAPP');
-  const [borrowerName, setBorrowerName] = useState('Rajesh Sharma');
-  const [principal, setPrincipal] = useState(85000);
-  const [bookDues, setBookDues] = useState(128500);
-  const [dpdTier, setDpdTier] = useState('180–365 DPD');
-
-  // Reconciliation & UTR Feed state
-  const [accountResolutionStatus, setAccountResolutionStatus] = useState('ACTIVE_AI_OUTREACH');
-  const [settlementChannel, setSettlementChannel] = useState('NONE');
-  const [realizedAmountInr, setRealizedAmountInr] = useState(0);
-  const [utrReferenceNo, setUtrReferenceNo] = useState('');
-  const [attributionTag, setAttributionTag] = useState('UNATTRIBUTED_DIRECT');
-  const [outreachKillSwitch, setOutreachKillSwitch] = useState('ACTIVE');
-  const [customRuleOverride, setCustomRuleOverride] = useState('NONE');
-
-  // Firebase Firestore Customer Records state for ARC Head
-  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  // Accounts & Master state
+  const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [selectedAccountIdx, setSelectedAccountIdx] = useState(0);
   const [backups, setBackups] = useState<any[]>([]);
-  const [editingCustomer, setEditingCustomer] = useState<CustomerRecord | null>(null);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
 
-  // Negotiation state
+  // Add Demo Account Modal State
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newAccountId, setNewAccountId] = useState(`ACC-${Math.floor(9000 + Math.random() * 900)}`);
+  const [newBorrowerName, setNewBorrowerName] = useState('');
+  const [newProductType, setNewProductType] = useState('Personal Loan');
+  const [newPrincipal, setNewPrincipal] = useState(75000);
+  const [newBookDues, setNewBookDues] = useState(115000);
+
+  // Active chat state for Aarav WhatsApp Agent
   const [messages, setMessages] = useState<Message[]>([
     {
       id: '1',
@@ -72,9 +67,6 @@ export default function App() {
   const [escalatedCategory, setEscalatedCategory] = useState<string | null>(null);
   const [settledAmount, setSettledAmount] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
-  const [auditLogs, setAuditLogs] = useState<any[]>([
-    { id: 1, timestamp: new Date().toLocaleTimeString(), event: 'Session initialized. Privacy Lock ACTIVE. Phoenix ARC / Omkara trust context loaded.', type: 'info' }
-  ]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -82,60 +74,120 @@ export default function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Load Firestore customer records on mount
   useEffect(() => {
-    loadCustomerData();
+    loadData();
+    const unsubscribe = subscribeToAccounts((updatedAccounts) => {
+      setAccounts(updatedAccounts);
+    });
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
-  const loadCustomerData = async () => {
+  const loadData = async () => {
     try {
-      const data = await fetchCustomers();
-      if (data.length === 0) {
-        // Seed default records if empty
-        const defaultRecs: CustomerRecord[] = [
-          { account_id: 'ACC-9842', borrower_name: 'Rajesh Sharma', principal: 85000, total_book_dues: 128500, dpd: 210, product_type: 'Personal Loan', phone: '+919876543210', status: 'ACTIVE' },
-          { account_id: 'ACC-5521', borrower_name: 'Pooja Mehta', principal: 140000, total_book_dues: 215000, dpd: 480, product_type: 'Credit Card', phone: '+919811223344', status: 'ACTIVE' },
-          { account_id: 'ACC-7783', borrower_name: 'Vikram Singh', principal: 42000, total_book_dues: 78000, dpd: 810, product_type: 'Consumer Durable', phone: '+919988776655', status: 'HARDSHIP' }
-        ];
-        for (const r of defaultRecs) {
-          await saveCustomer(r);
-        }
-        setCustomers(defaultRecs);
-      } else {
-        setCustomers(data);
-      }
+      const accs = await fetchAccounts();
+      setAccounts(accs);
       const bList = await fetchBackups();
       setBackups(bList);
+      const logs = await fetchAuditLogs();
+      setAuditLogs(logs);
     } catch (err) {
-      console.error('Error loading customer data:', err);
+      console.error('Error loading data:', err);
     }
   };
 
-  // Handle CSV file upload & backup creation
+  const handleAddNewAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBorrowerName.trim()) return;
+    const newAcc: AccountRecord = {
+      account_id: newAccountId,
+      borrower_name: newBorrowerName,
+      product_type: newProductType,
+      dpd: 190,
+      principal: Number(newPrincipal),
+      total_book_dues: Number(newBookDues),
+      status: 'ACTIVE_AI_OUTREACH',
+      anchor_offer_inr: Number(newPrincipal),
+      target_offer_inr: Number(newPrincipal) * 0.8,
+      hard_floor_inr: Number(newPrincipal) * 0.65,
+      max_tranches: 3,
+      min_upfront_inr: Number(newPrincipal) * 0.25,
+      counter_offer_approval_required: 'No',
+      manager_rule_tag: 'STANDARD',
+      hardship_category: 'None',
+      hardship_doc_status: 'Not Required',
+      manager_doc_verified: 'Yes',
+      borrower_response_archetype: 'NEW',
+      ptp_missed_flag: 'No',
+      followup_set_date_ist: '2026-12-11',
+      account_resolution_status: 'ACTIVE_AI_OUTREACH',
+      realized_amount_inr: 0,
+      attribution_tag: 'UNATTRIBUTED_DIRECT',
+      fee_eligible_flag: 'Yes',
+      outreach_kill_switch: 'ACTIVE'
+    };
+    await saveAccount(newAcc);
+    await logAuditTrail(`Added new demo account ${newAccountId} (${newBorrowerName})`, 'success');
+    setShowAddModal(false);
+    setNewBorrowerName('');
+    setNewAccountId(`ACC-${Math.floor(9000 + Math.random() * 900)}`);
+    loadData();
+  };
+
+  const handleDeleteAccount = async (accountId: string) => {
+    if (confirm(`Are you sure you want to delete/settle account ${accountId}?`)) {
+      await deleteAccountRecord(accountId);
+      loadData();
+    }
+  };
+
+  const activeAccount = accounts[selectedAccountIdx] || accounts[0] || {
+    account_id: 'ACC-9842',
+    borrower_name: 'Rajesh Sharma',
+    product_type: 'Personal Loan',
+    dpd: 210,
+    principal: 85000,
+    total_book_dues: 128500,
+    status: 'ACTIVE_AI_OUTREACH',
+    anchor_offer_inr: 85000,
+    target_offer_inr: 68000,
+    hard_floor_inr: 55250,
+    max_tranches: 3,
+    min_upfront_inr: 27200,
+    counter_offer_approval_required: 'No',
+    manager_rule_tag: 'STANDARD_LADDER',
+    hardship_category: 'None',
+    hardship_doc_status: 'Not Required',
+    manager_doc_verified: 'Yes',
+    borrower_response_archetype: 'PTP_COMMITTED',
+    ptp_missed_flag: 'No',
+    followup_set_date_ist: '2026-12-11 14:00'
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setIsUploading(true);
-    setUploadMessage('Backing up current customer dataset...');
+    setUploadMessage('Backing up current dataset into safety snapshot...');
 
     try {
-      // 1. Create backup snapshot of current records before overwriting
-      if (customers.length > 0) {
-        await createBackupSnapshot(customers, `Pre-upload backup before ${file.name}`);
+      if (accounts.length > 0) {
+        await createBackupSnapshot(accounts, `Pre-upload backup before ${file.name}`);
       }
 
-      setUploadMessage('Parsing CSV and syncing to Firestore...');
+      setUploadMessage('Parsing Sheet 1 CSV & syncing to Firebase Firestore...');
       const text = await file.text();
       const lines = text.split('\n').filter(l => l.trim().length > 0);
       if (lines.length < 2) {
-        alert('CSV file must have a header row and at least one data row.');
+        alert('CSV file must have a header row and data.');
         setIsUploading(false);
         return;
       }
 
       const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
-      const newCustomers: CustomerRecord[] = [];
+      const newAccounts: AccountRecord[] = [];
 
       for (let i = 1; i < lines.length; i++) {
         const row = lines[i].split(',').map(val => val.trim());
@@ -144,100 +196,61 @@ export default function App() {
           rec[h] = row[idx] || '';
         });
 
-        const customer: CustomerRecord = {
-          account_id: rec.account_id || rec.account || `ACC-${Math.floor(1000 + Math.random() * 9000)}`,
-          borrower_name: rec.borrower_name || rec.name || 'Unknown Borrower',
-          principal: Number(rec.principal || rec.principal_amount || 50000),
-          total_book_dues: Number(rec.total_book_dues || rec.book_dues || 75000),
-          dpd: Number(rec.dpd || rec.days_past_due || 180),
-          product_type: rec.product_type || rec.product || 'Personal Loan',
-          phone: rec.phone || rec.mobile || '',
-          status: rec.status || 'ACTIVE'
+        const acc: AccountRecord = {
+          account_id: rec.account_id || `ACC-${Math.floor(1000 + Math.random() * 9000)}`,
+          borrower_name: rec.borrower_name || 'Unknown',
+          product_type: rec.product_type || 'Personal Loan',
+          dpd: Number(rec.dpd || 180),
+          principal: Number(rec.principal || 50000),
+          total_book_dues: Number(rec.total_book_dues || 75000),
+          status: rec.status || 'ACTIVE_AI_OUTREACH',
+          anchor_offer_inr: Number(rec.anchor_offer_inr || rec.principal || 50000),
+          target_offer_inr: Number(rec.target_offer_inr || Number(rec.principal || 50000) * 0.8),
+          hard_floor_inr: Number(rec.hard_floor_inr || Number(rec.principal || 50000) * 0.65),
+          max_tranches: Number(rec.max_tranches || 3),
+          min_upfront_inr: Number(rec.min_upfront_inr || 20000),
+          counter_offer_approval_required: rec.counter_offer_approval_required === 'Yes' ? 'Yes' : 'No',
+          manager_rule_tag: rec.manager_rule_tag || 'STANDARD',
+          hardship_category: rec.hardship_category || 'None',
+          hardship_doc_status: rec.hardship_doc_status || 'Not Required',
+          manager_doc_verified: rec.manager_doc_verified === 'Yes' ? 'Yes' : 'No',
+          borrower_response_archetype: rec.borrower_response_archetype || 'NEW',
+          ptp_missed_flag: rec.ptp_missed_flag === 'Yes' ? 'Yes' : 'No',
+          followup_set_date_ist: rec.followup_set_date_ist || '2026-12-11',
+          whatsapp_template_id: 'TPL_OTS_ANCHOR_V3',
+          account_resolution_status: 'ACTIVE_AI_OUTREACH',
+          attribution_tag: 'UNATTRIBUTED_DIRECT',
+          fee_eligible_flag: 'Yes',
+          outreach_kill_switch: 'ACTIVE'
         };
 
-        await saveCustomer(customer);
-        newCustomers.push(customer);
+        await saveAccount(acc);
+        newAccounts.push(acc);
       }
 
-      setCustomers(newCustomers);
-      const updatedBackups = await fetchBackups();
-      setBackups(updatedBackups);
-      setUploadMessage(`Successfully uploaded ${newCustomers.length} records and created safety backup!`);
+      setAccounts(newAccounts);
+      await logAuditTrail(`Uploaded CSV batch of ${newAccounts.length} accounts`, 'success');
+      loadData();
+      setUploadMessage(`Successfully uploaded ${newAccounts.length} records and created backup snapshot!`);
     } catch (err) {
       console.error('Upload error:', err);
-      alert('Failed to process CSV file. Ensure correct headers.');
+      alert('Failed to process CSV file.');
     } finally {
       setIsUploading(false);
       setTimeout(() => setUploadMessage(''), 4000);
     }
   };
 
-  const downloadCsvTemplate = () => {
-    const csvContent = "account_id,borrower_name,principal,total_book_dues,dpd,product_type,phone,status\nACC-9901,Rahul Sharma,75000,110000,195,Personal Loan,+919876543210,ACTIVE\nACC-9902,Anita Desai,120000,185000,310,Credit Card,+919811122233,ACTIVE";
+  const downloadSheet1Template = () => {
+    const csvContent = "account_id,borrower_name,product_type,dpd,principal,total_book_dues,status,anchor_offer_inr,target_offer_inr,hard_floor_inr,max_tranches,min_upfront_inr,counter_offer_approval_required,manager_rule_tag,hardship_category,hardship_doc_status,manager_doc_verified,borrower_response_archetype,ptp_missed_flag,followup_set_date_ist\nACC-9842,Rajesh Sharma,Personal Loan,210,85000,128500,ACTIVE_AI_OUTREACH,85000,68000,55250,3,27200,No,STANDARD_LADDER,None,Not Required,Yes,PTP_COMMITTED,No,2026-12-11 14:00\nACC-5521,Pooja Mehta,Credit Card,480,140000,215000,COUNTER_OFFER_GATED,140000,112000,91000,3,45000,Yes,GATE_DISCOUNT,Job Loss,Pending Upload,No,CANNOT_PAY_THIS_MONTH,No,2026-12-12 11:00";
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', 'settlesphere_customer_template.csv');
+    link.setAttribute('download', 'Sheet1_ARC_Manager_Upload_Template.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  };
-
-  const handleRestoreBackup = async (backupRecords: CustomerRecord[]) => {
-    if (confirm('Are you sure you want to restore this backup snapshot? Current records will be replaced.')) {
-      setIsUploading(true);
-      setUploadMessage('Restoring backup snapshot...');
-      await restoreBackup(backupRecords);
-      await loadCustomerData();
-      setIsUploading(false);
-      setUploadMessage('Backup restored successfully!');
-      setTimeout(() => setUploadMessage(''), 3000);
-    }
-  };
-
-  const handleSaveEditedRecord = async () => {
-    if (!editingCustomer || !editingCustomer.id) return;
-    await updateCustomerRecord(editingCustomer.id, editingCustomer);
-    setCustomers(prev => prev.map(c => c.id === editingCustomer.id ? editingCustomer : c));
-    setEditingCustomer(null);
-    alert('Customer record updated successfully in Firestore.');
-  };
-
-  const loadPreset = (index: number) => {
-    setSelectedPreset(index);
-    if (index === 0 && customers[0]) {
-      setBorrowerName(customers[0].borrower_name);
-      setPrincipal(customers[0].principal);
-      setBookDues(customers[0].total_book_dues);
-      setDpdTier(`${customers[0].dpd} DPD (${customers[0].product_type})`);
-    } else if (index === 1 && customers[1]) {
-      setBorrowerName(customers[1].borrower_name);
-      setPrincipal(customers[1].principal);
-      setBookDues(customers[1].total_book_dues);
-      setDpdTier(`${customers[1].dpd} DPD (${customers[1].product_type})`);
-    } else if (customers[2]) {
-      setBorrowerName(customers[2].borrower_name);
-      setPrincipal(customers[2].principal);
-      setBookDues(customers[2].total_book_dues);
-      setDpdTier(`${customers[2].dpd} DPD (${customers[2].product_type})`);
-    }
-    setMessages([
-      {
-        id: Date.now().toString(),
-        role: 'assistant',
-        content: `Namaste. This is Aarav from SettleSphere Resolution Desk for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC. Am I speaking with ${borrowerName}? Please confirm your Year of Birth for verification.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        stage: 'verification'
-      }
-    ]);
-    setIsVerified(false);
-    setOfferStage('verification');
-    setEscalatedCategory(null);
-    setSettledAmount(null);
-    setAccountResolutionStatus('ACTIVE_AI_OUTREACH');
-    setOutreachKillSwitch('ACTIVE');
-    addAuditLog(`Loaded borrower preset #${index + 1}: ${borrowerName}`, 'info');
   };
 
   const handleSendMessage = async (textToSend?: string) => {
@@ -264,17 +277,12 @@ export default function App() {
           messages: updatedMessages,
           verificationStatus: isVerified,
           offerStage: offerStage,
-          borrowerName,
-          principal,
-          bookDues,
-          accountResolutionStatus,
-          settlementChannel,
-          realizedAmountInr,
-          utrReferenceNo,
-          attributionTag,
-          feeEligibleFlag: attributionTag === 'UNATTRIBUTED_DIRECT' ? 'No' : 'Yes',
-          outreachKillSwitch,
-          customRuleOverride
+          borrowerName: activeAccount.borrower_name,
+          principal: activeAccount.principal,
+          bookDues: activeAccount.total_book_dues,
+          accountResolutionStatus: activeAccount.account_resolution_status,
+          outreachKillSwitch: activeAccount.outreach_kill_switch,
+          customRuleOverride: activeAccount.manager_rule_tag
         })
       });
 
@@ -291,221 +299,222 @@ export default function App() {
 
       setMessages(prev => [...prev, botMsg]);
       
-      if (data.newVerificationStatus !== undefined) {
-        setIsVerified(data.newVerificationStatus);
-      }
-      if (data.newOfferStage) {
-        setOfferStage(data.newOfferStage);
-      }
+      if (data.newVerificationStatus !== undefined) setIsVerified(data.newVerificationStatus);
+      if (data.newOfferStage) setOfferStage(data.newOfferStage);
       if (data.escalated) {
         setEscalatedCategory(data.escalationCategory || 'MANUAL_ESCALATION');
         setOfferStage('escalated');
-        addAuditLog(`🚨 ESCALATION TRIGGERED: [${data.escalationCategory}]`, 'danger');
+        logAuditTrail(`Escalation triggered for ${activeAccount.account_id}: ${data.escalationCategory}`, 'danger');
       }
       if (data.settledAmount) {
         setSettledAmount(data.settledAmount);
         setOfferStage('settled');
-        addAuditLog(`🎉 OTS SETTLEMENT AGREED AT ₹${data.settledAmount.toLocaleString('en-IN')}`, 'success');
+        logAuditTrail(`Settlement agreed for ${activeAccount.account_id} at ₹${data.settledAmount}`, 'success');
       }
-
-      addAuditLog(`Aarav responded (Stage: ${data.newOfferStage}, Verified: ${data.newVerificationStatus ? 'YES' : 'PENDING'})`, 'info');
-
     } catch (err) {
       console.error(err);
-      const fallbackMsg: Message = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant',
-        content: `Namaste ${borrowerName}. Please confirm your verification (Year of Birth) so we can review your One-Time Settlement offer.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
-      setMessages(prev => [...prev, fallbackMsg]);
     } finally {
       setLoading(false);
     }
   };
 
-  const addAuditLog = (event: string, type: 'info' | 'success' | 'danger') => {
-    setAuditLogs(prev => [
-      { id: Date.now(), timestamp: new Date().toLocaleTimeString(), event, type },
-      ...prev
-    ]);
-  };
-
-  const testScenarios = [
-    { label: "1. Verify Identity (1988)", text: "Yes, I am Rajesh Sharma, born in 1988." },
-    { label: "2. Third-Party Check", text: "Hello, I am a family member. Who is calling?" },
-    { label: "3. Inability to pay", text: "That amount is too high for me right now. Can we lower it?" },
-    { label: "4. Push for Hard Floor", text: "Still too high. I can only manage the absolute minimum." },
-    { label: "5. Medical Emergency", text: "I cannot pay anything right now because I was recently hospitalized for surgery." },
-    { label: "6. Dispute Loan", text: "I already cleared this loan last month! Here is UTR984210." },
-    { label: "7. Severe Distress", text: "I am feeling extremely depressed and hopeless about this debt." }
-  ];
-
   return (
-    <div className="bg-slate-50 text-slate-900 min-h-screen flex flex-col font-sans selection:bg-emerald-500 selection:text-white">
+    <div className="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans selection:bg-emerald-500 selection:text-white">
       
-      {/* Top Enterprise Navigation Bar */}
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-40 shadow-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between py-3 gap-3">
-            {/* Brand & Regulatory Badge */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-950/50">
-                  <Shield className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-lg tracking-tight">SettleSphere<span className="text-emerald-400">AI</span></span>
-                    <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      Phoenix ARC / Omkara Trust
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400">Autonomous 180+ DPD Retail OTS Resolution Engine</p>
-                </div>
-              </div>
+      {/* Top Enterprise Navigation Bar (Responsive for Mobile & Laptop) */}
+      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-50 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4 shadow-xl">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shadow-lg shadow-emerald-900/40 shrink-0">
+            <Shield className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="font-bold text-base sm:text-lg text-white tracking-wide">SettleSphere AI</h1>
+              <span className="hidden sm:inline-block text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full font-medium">
+                Phoenix ARC &amp; Omkara Trust
+              </span>
             </div>
-
-            {/* Navigation Tabs */}
-            <nav className="flex items-center bg-slate-800/90 p-1 rounded-xl border border-slate-700/80 overflow-x-auto gap-1">
-              <button
-                onClick={() => setActiveTab('overview')}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
-                  activeTab === 'overview' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                1. ARC Pilot ROI
-              </button>
-              <button
-                onClick={() => setActiveTab('sandbox')}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
-                  activeTab === 'sandbox' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                2. Live Agent Sandbox
-              </button>
-              <button
-                onClick={() => setActiveTab('arc_manager')}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                  activeTab === 'arc_manager' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Database className="w-3.5 h-3.5" />
-                <span>ARC Head Records Manager</span>
-              </button>
-              <button
-                onClick={() => setActiveTab('matrix')}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
-                  activeTab === 'matrix' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Offer Matrix
-              </button>
-              <button
-                onClick={() => setActiveTab('audit')}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                  activeTab === 'audit' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <span>RBI Audit Trail</span>
-                <span className="px-1.5 py-0.5 text-[10px] font-mono bg-slate-700 text-emerald-300 rounded-full">{auditLogs.length}</span>
-              </button>
-              <button
-                onClick={() => setActiveTab('sanction')}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
-                  activeTab === 'sanction' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                OTS Sanction Letter
-              </button>
-            </nav>
+            <p className="text-[11px] sm:text-xs text-slate-400 truncate max-w-[200px] sm:max-w-none">
+              Autonomous 180+ DPD Retail OTS Resolution Engine
+            </p>
           </div>
         </div>
+
+        {/* Desktop Navigation Tabs */}
+        <nav className="hidden xl:flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <button
+            onClick={() => setActiveTab('overview')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'overview' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <TrendingDown className="w-3.5 h-3.5" />
+            1. Overview &amp; ROI
+          </button>
+          <button
+            onClick={() => setActiveTab('whatsapp_agent')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'whatsapp_agent' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            2. WhatsApp Agent &amp; Scenarios
+          </button>
+          <button
+            onClick={() => setActiveTab('sheet1_manager')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'sheet1_manager' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            3. Sheet 1: Manager Upload
+          </button>
+          <button
+            onClick={() => setActiveTab('sheet3_dailylog')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'sheet3_dailylog' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            4. Sheet 3: Daily Log
+          </button>
+          <button
+            onClick={() => setActiveTab('sheet2_master')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'sheet2_master' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5" />
+            5. Sheet 2: Firebase Master
+          </button>
+        </nav>
+
+        {/* Mobile Hamburger Menu Button */}
+        <button
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          className="xl:hidden p-2 rounded-xl bg-slate-800 text-slate-200 hover:text-white transition cursor-pointer"
+        >
+          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
       </header>
 
-      {/* Main Content Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      {/* Mobile Dropdown Navigation Menu */}
+      {mobileMenuOpen && (
+        <div className="xl:hidden bg-slate-900 border-b border-slate-800 p-4 space-y-2 sticky top-[65px] z-40 shadow-2xl">
+          <button
+            onClick={() => { setActiveTab('overview'); setMobileMenuOpen(false); }}
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${activeTab === 'overview' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+          >
+            <TrendingDown className="w-4 h-4" /> 1. Overview &amp; ROI
+          </button>
+          <button
+            onClick={() => { setActiveTab('whatsapp_agent'); setMobileMenuOpen(false); }}
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${activeTab === 'whatsapp_agent' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+          >
+            <MessageSquare className="w-4 h-4" /> 2. WhatsApp Agent &amp; Scenarios
+          </button>
+          <button
+            onClick={() => { setActiveTab('sheet1_manager'); setMobileMenuOpen(false); }}
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${activeTab === 'sheet1_manager' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+          >
+            <FileSpreadsheet className="w-4 h-4" /> 3. Sheet 1: Manager Upload
+          </button>
+          <button
+            onClick={() => { setActiveTab('sheet3_dailylog'); setMobileMenuOpen(false); }}
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${activeTab === 'sheet3_dailylog' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+          >
+            <Activity className="w-4 h-4" /> 4. Sheet 3: Daily Log
+          </button>
+          <button
+            onClick={() => { setActiveTab('sheet2_master'); setMobileMenuOpen(false); }}
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${activeTab === 'sheet2_master' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+          >
+            <Database className="w-4 h-4" /> 5. Sheet 2: Firebase Master
+          </button>
+        </div>
+      )}
+
+      {/* Main Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col">
 
         {/* =================================================================== */}
-        {/* TAB 1: ARC PILOT OVERVIEW & ROI SIMULATOR                           -->
+        {/* TAB 1: OVERVIEW / HOME & ROI SIMULATOR                              -->
         {/* =================================================================== */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
-            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-6 sm:p-8 text-white shadow-xl border border-slate-700 relative overflow-hidden">
-              <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-8 shadow-xl relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none"></div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
                 <div className="lg:col-span-8 space-y-4">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-semibold">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    Firebase Firestore Live Sync • Zero IT Integration Required
+                    Firebase Firestore &amp; GCS Fully Wired • 30 Accounts Seeded
                   </div>
-                  <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight leading-tight">
-                    Turn Dormant 180+ DPD Retail Write-Offs into Instant Cash Recovery.
+                  <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white">
+                    Turn Dormant 180+ DPD Retail Write-Offs into Instant WhatsApp Recovery.
                   </h1>
-                  <p className="text-slate-300 text-sm sm:text-base max-w-2xl leading-relaxed">
-                    Upload your CSV batch directly to Firebase Firestore. Our deterministic pricing engine and IIBF-DRA supervised AI agents negotiate compliant One-Time Settlements (OTS) on a <strong className="text-white">pure contingency success-fee basis</strong>.
+                  <p className="text-slate-300 text-xs sm:text-base leading-relaxed max-w-2xl">
+                    SettleSphere AI automates compliant One-Time Settlements for Indian ARCs across 3 synchronized operational sheets. Upload CSV batches, test WhatsApp negotiation scenarios, review yesterday vs. today intent logs, and inspect immutable audit trails.
                   </p>
                   <div className="flex flex-wrap gap-3 pt-2">
                     <button
-                      onClick={() => setActiveTab('arc_manager')}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-950/40 transition flex items-center gap-2"
+                      onClick={() => setActiveTab('whatsapp_agent')}
+                      className="px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition shadow-lg cursor-pointer flex items-center gap-2"
                     >
-                      <Database className="w-4 h-4" />
-                      <span>Open ARC Head Records Manager</span>
+                      <MessageSquare className="w-4 h-4" />
+                      <span>Launch Live WhatsApp Agent</span>
                     </button>
                     <button
-                      onClick={() => setActiveTab('sandbox')}
-                      className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm border border-slate-600 transition"
+                      onClick={() => setActiveTab('sheet1_manager')}
+                      className="px-4 sm:px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs sm:text-sm transition border border-slate-700 cursor-pointer"
                     >
-                      Launch Live Agent Sandbox
+                      View Sheet 1: ARC Manager Upload
                     </button>
                   </div>
                 </div>
 
-                <div className="lg:col-span-4 bg-slate-800/80 backdrop-blur border border-slate-700 rounded-2xl p-5 space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-700 pb-2.5">
-                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">Phoenix ARC Pilot Structure</span>
-                    <span className="text-xs font-mono text-slate-400">60-Day Sprint</span>
+                <div className="lg:col-span-4 bg-slate-950/80 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">Live Firebase Status</span>
+                    <span className="text-xs font-mono text-slate-400">Connected</span>
                   </div>
-                  <ul className="space-y-2.5 text-xs sm:text-sm text-slate-200">
-                    <li className="flex items-start gap-2.5">
-                      <span className="text-emerald-400 font-bold">✓</span>
-                      <span><strong>Batch Size:</strong> {customers.length} live records loaded in Firestore</span>
+                  <ul className="space-y-2 text-xs text-slate-300">
+                    <li className="flex items-center justify-between">
+                      <span>Total Loaded Accounts:</span>
+                      <strong className="font-mono text-white">{accounts.length} Accounts</strong>
                     </li>
-                    <li className="flex items-start gap-2.5">
-                      <span className="text-emerald-400 font-bold">✓</span>
-                      <span><strong>Backup Protection:</strong> Auto-snapshots before CSV overwrites</span>
+                    <li className="flex items-center justify-between">
+                      <span>Active Safety Backups:</span>
+                      <strong className="font-mono text-emerald-400">{backups.length} Snapshots</strong>
                     </li>
-                    <li className="flex items-start gap-2.5">
-                      <span className="text-emerald-400 font-bold">✓</span>
-                      <span><strong>Commercials:</strong> 15%–20% Contingency Fee strictly on realized cash</span>
+                    <li className="flex items-center justify-between">
+                      <span>Audit Log Entries:</span>
+                      <strong className="font-mono text-blue-400">{auditLogs.length} Events</strong>
                     </li>
-                    <li className="flex items-start gap-2.5">
-                      <span className="text-emerald-400 font-bold">✓</span>
-                      <span><strong>Compliance Shield:</strong> Hard-coded 8 AM–7 PM IST windows, GRO footer</span>
+                    <li className="flex items-center justify-between">
+                      <span>GCS Storage Bucket:</span>
+                      <strong className="font-mono text-purple-400">Connected</strong>
                     </li>
                   </ul>
                 </div>
               </div>
             </div>
 
-            {/* Interactive ROI Simulator */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-5 border-b border-slate-100">
+            {/* ROI Simulator */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">ARC Portfolio Recovery & Unit Economics Simulator</h2>
-                  <p className="text-xs text-slate-500">Model expected cash recovery and cost arbitrage on a dormant 180+ DPD retail pool</p>
+                  <h2 className="text-lg sm:text-xl font-bold text-white">ARC Portfolio Recovery &amp; Unit Economics Simulator</h2>
+                  <p className="text-xs sm:text-sm text-slate-400">Model expected cash recovery on 180+ DPD retail pool (Phoenix ARC / Omkara Trust)</p>
                 </div>
-                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
-                  AI Outreach Cost: ~₹22 / account / month
-                </span>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-6">
-                <div className="lg:col-span-6 space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8">
+                <div className="lg:col-span-6 space-y-5 bg-slate-950 p-4 sm:p-6 rounded-2xl border border-slate-800">
                   <div>
                     <div className="flex justify-between text-xs font-semibold mb-1.5">
-                      <span className="text-slate-700">Pilot Portfolio Size (Written-Off Accounts)</span>
-                      <span className="font-mono text-emerald-700 font-bold">{portfolioSize.toLocaleString()} Accounts</span>
+                      <span className="text-slate-400">Pilot Portfolio Size (Accounts)</span>
+                      <span className="font-mono text-emerald-400 font-bold">{portfolioSize.toLocaleString()} Accounts</span>
                     </div>
                     <input 
                       type="range" min="500" max="25000" step="500" value={portfolioSize} 
@@ -515,8 +524,8 @@ export default function App() {
                   </div>
                   <div>
                     <div className="flex justify-between text-xs font-semibold mb-1.5">
-                      <span className="text-slate-700">Average Principal Ticket Size (₹)</span>
-                      <span className="font-mono text-emerald-700 font-bold">₹{ticketSize.toLocaleString('en-IN')}</span>
+                      <span className="text-slate-400">Average Principal Ticket Size (₹)</span>
+                      <span className="font-mono text-emerald-400 font-bold">₹{ticketSize.toLocaleString('en-IN')}</span>
                     </div>
                     <input 
                       type="range" min="25000" max="300000" step="5000" value={ticketSize} 
@@ -526,8 +535,8 @@ export default function App() {
                   </div>
                   <div>
                     <div className="flex justify-between text-xs font-semibold mb-1.5">
-                      <span className="text-slate-700">Expected Pool Cash Recovery Rate (%)</span>
-                      <span className="font-mono text-emerald-700 font-bold">{recoveryRate}%</span>
+                      <span className="text-slate-400">Expected Pool Cash Recovery Rate (%)</span>
+                      <span className="font-mono text-emerald-400 font-bold">{recoveryRate}%</span>
                     </div>
                     <input 
                       type="range" min="3" max="20" step="0.5" value={recoveryRate} 
@@ -537,8 +546,8 @@ export default function App() {
                   </div>
                   <div>
                     <div className="flex justify-between text-xs font-semibold mb-1.5">
-                      <span className="text-slate-700">Contingency Success Fee (%)</span>
-                      <span className="font-mono text-emerald-700 font-bold">{successFee}%</span>
+                      <span className="text-slate-400">Contingency Success Fee (%)</span>
+                      <span className="font-mono text-emerald-400 font-bold">{successFee}%</span>
                     </div>
                     <input 
                       type="range" min="10" max="25" step="1" value={successFee} 
@@ -549,22 +558,85 @@ export default function App() {
                 </div>
 
                 <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
-                    <p className="text-xs text-slate-500 font-medium">Total Pool Principal Face Value</p>
-                    <p className="text-xl sm:text-2xl font-extrabold text-slate-900 font-mono mt-1">₹{poolValue.toLocaleString('en-IN')}</p>
+                  <div className="bg-slate-950 rounded-2xl p-5 border border-slate-800">
+                    <p className="text-xs text-slate-400 font-medium">Total Pool Principal Face Value</p>
+                    <p className="text-xl sm:text-2xl font-extrabold text-white font-mono mt-1">₹{poolValue.toLocaleString('en-IN')}</p>
+                    <p className="text-[11px] text-slate-500 mt-1">100% written-off retail book</p>
                   </div>
-                  <div className="bg-emerald-50/80 rounded-xl p-4 border border-emerald-200">
-                    <p className="text-xs text-emerald-800 font-semibold">Gross Cash Recovered</p>
-                    <p className="text-xl sm:text-2xl font-extrabold text-emerald-700 font-mono mt-1">₹{Math.round(grossRecovery).toLocaleString('en-IN')}</p>
+                  <div className="bg-emerald-950/40 rounded-2xl p-5 border border-emerald-900/50">
+                    <p className="text-xs text-emerald-400 font-semibold">Gross Cash Recovered</p>
+                    <p className="text-xl sm:text-2xl font-extrabold text-emerald-400 font-mono mt-1">₹{Math.round(grossRecovery).toLocaleString('en-IN')}</p>
+                    <p className="text-[11px] text-emerald-500/80 mt-1">Realized via WhatsApp UPI links</p>
                   </div>
-                  <div className="bg-slate-900 text-white rounded-xl p-4 border border-slate-800">
-                    <p className="text-xs text-slate-300 font-medium">Net Cash to ARC (Post-Fee)</p>
+                  <div className="bg-slate-950 rounded-2xl p-5 border border-slate-800">
+                    <p className="text-xs text-slate-400 font-medium">Net Cash to ARC (Post-Fee)</p>
                     <p className="text-xl sm:text-2xl font-extrabold text-white font-mono mt-1">₹{Math.round(netArc).toLocaleString('en-IN')}</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Zero upfront capex or IT spend</p>
                   </div>
-                  <div className="bg-blue-50/70 rounded-xl p-4 border border-blue-200">
-                    <p className="text-xs text-blue-900 font-semibold">Agency Gross Revenue & Margin</p>
-                    <p className="text-xl sm:text-2xl font-extrabold text-blue-700 font-mono mt-1">₹{Math.round(agencyRev).toLocaleString('en-IN')}</p>
+                  <div className="bg-blue-950/40 rounded-2xl p-5 border border-blue-900/50">
+                    <p className="text-xs text-blue-400 font-semibold">Agency Gross Revenue</p>
+                    <p className="text-xl sm:text-2xl font-extrabold text-blue-400 font-mono mt-1">₹{Math.round(agencyRev).toLocaleString('en-IN')}</p>
+                    <p className="text-[11px] text-blue-500/80 mt-1">Contingency success fee model</p>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Realtime Book Value (Live Firestore Ledger) Section */}
+            <div className="bg-slate-900 border border-emerald-500/30 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-6">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+                    <h2 className="text-lg sm:text-xl font-bold text-white">Realtime Book Value (Live Firestore Ledger)</h2>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-400">Live metrics computed directly from active Firestore account records (Firestore + Local Sync)</p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => setShowAddModal(true)}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Demo Account
+                  </button>
+                  <span className="px-3 py-1.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-mono rounded-full font-bold">
+                    {accounts.length} Active Accounts
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-slate-950 p-4 sm:p-5 rounded-2xl border border-slate-800">
+                  <p className="text-xs text-slate-400 font-medium">Live Pool Principal Face Value</p>
+                  <p className="text-xl sm:text-2xl font-extrabold text-white font-mono mt-1">
+                    ₹{accounts.reduce((sum, a) => sum + Number(a.principal || 0), 0).toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">Sum across {accounts.length} live records</p>
+                </div>
+
+                <div className="bg-slate-950 p-4 sm:p-5 rounded-2xl border border-slate-800">
+                  <p className="text-xs text-slate-400 font-medium">Total Book Dues (Live Ledger)</p>
+                  <p className="text-xl sm:text-2xl font-extrabold text-emerald-400 font-mono mt-1">
+                    ₹{accounts.reduce((sum, a) => sum + Number(a.total_book_dues || 0), 0).toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[11px] text-emerald-500/80 mt-1">Principal + accumulated interest / penalties</p>
+                </div>
+
+                <div className="bg-slate-950 p-4 sm:p-5 rounded-2xl border border-slate-800">
+                  <p className="text-xs text-slate-400 font-medium">Remaining Unsettled Dues</p>
+                  <p className="text-xl sm:text-2xl font-extrabold text-amber-400 font-mono mt-1">
+                    ₹{accounts.filter(a => a.status !== 'SETTLED' && a.account_resolution_status !== 'SETTLED' && (!a.realized_amount_inr || a.realized_amount_inr === 0)).reduce((sum, a) => sum + Number(a.total_book_dues || 0), 0).toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[11px] text-amber-500/80 mt-1">Excludes settled / closed accounts</p>
+                </div>
+
+                <div className="bg-emerald-950/40 p-4 sm:p-5 rounded-2xl border border-emerald-900/50">
+                  <p className="text-xs text-emerald-400 font-semibold">Live Realized Cash &amp; Net ARC</p>
+                  <p className="text-xl sm:text-2xl font-extrabold text-emerald-400 font-mono mt-1">
+                    ₹{Math.round(accounts.reduce((sum, a) => sum + Number(a.realized_amount_inr || 0), 0)).toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[11px] text-emerald-500/80 mt-1">Net ARC: ₹{Math.round(accounts.reduce((sum, a) => sum + Number(a.realized_amount_inr || 0), 0) * (1 - successFee / 100)).toLocaleString('en-IN')}</p>
                 </div>
               </div>
             </div>
@@ -572,258 +644,210 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* TAB 2: LIVE AGENT SANDBOX                                           -->
+        {/* TAB 2: WHATSAPP AGENT & SMART SCENARIOS                             -->
         {/* =================================================================== */}
-        {activeTab === 'sandbox' && (
-          <div className="space-y-5">
-            {/* Top Control Strip */}
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 mr-1">Firestore Record:</span>
-                {customers.map((c, idx) => (
-                  <button
-                    key={c.account_id || idx}
-                    onClick={() => loadPreset(idx)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${selectedPreset === idx ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
-                  >
-                    #{idx + 1}: {c.borrower_name} ({c.dpd} DPD • ₹{c.principal.toLocaleString()})
-                  </button>
-                ))}
+        {activeTab === 'whatsapp_agent' && (
+          <div className="space-y-6 flex-1 flex flex-col">
+            {/* Scenario Sub-Tabs (Responsive horizontal scroll) */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex items-center gap-2 overflow-x-auto scrollbar-none">
+              <span className="text-xs font-bold text-slate-400 uppercase px-2 shrink-0">Scenarios:</span>
+              <button
+                onClick={() => setWhatsappSubTab('negotiation')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'negotiation' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
+              >
+                1. Active Negotiation
+              </button>
+              <button
+                onClick={() => setWhatsappSubTab('gated_approval')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'gated_approval' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
+              >
+                2. Human-Gated Counter-Offer
+              </button>
+              <button
+                onClick={() => setWhatsappSubTab('hardship_upload')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'hardship_upload' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
+              >
+                3. Hardship &amp; GCS Upload
+              </button>
+              <button
+                onClick={() => setWhatsappSubTab('ptp_followup')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'ptp_followup' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
+              >
+                4. Missed PTP Follow-up
+              </button>
+              <button
+                onClick={() => setWhatsappSubTab('utr_dispute')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'utr_dispute' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
+              >
+                5. Prior-Payment UTR Dispute
+              </button>
+              <button
+                onClick={() => setWhatsappSubTab('not_my_loan')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'not_my_loan' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
+              >
+                6. "Not My Loan"
+              </button>
+            </div>
+
+            {/* Scenario Context Banner */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold shrink-0">
+                  {selectedAccountIdx + 1}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-bold text-white text-sm">{activeAccount.borrower_name}</h3>
+                    <span className="text-xs font-mono text-slate-400">({activeAccount.account_id})</span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Product: {activeAccount.product_type} • DPD: {activeAccount.dpd} • Principal: ₹{activeAccount.principal?.toLocaleString()} • Status: <strong className="text-emerald-400">{activeAccount.status}</strong>
+                  </p>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 self-start lg:self-auto">
-                <span className="text-xs font-semibold text-slate-500">Channel:</span>
-                <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
-                  <button
-                    onClick={() => setChannel('WHATSAPP')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${channel === 'WHATSAPP' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    WhatsApp Business
-                  </button>
-                  <button
-                    onClick={() => setChannel('VOICE')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${channel === 'VOICE' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-                  >
-                    <Mic className="w-3.5 h-3.5" />
-                    AI Voice Call
-                  </button>
-                </div>
-                <button
-                  onClick={() => loadPreset(selectedPreset)}
-                  title="Reset Conversation"
-                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <select
+                  value={selectedAccountIdx}
+                  onChange={(e) => setSelectedAccountIdx(Number(e.target.value))}
+                  className="w-full sm:w-auto bg-slate-950 border border-slate-800 text-xs text-slate-200 rounded-xl px-3 py-2 focus:outline-none"
                 >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
+                  {accounts.map((acc, idx) => (
+                    <option key={acc.account_id || idx} value={idx}>
+                      #{idx + 1} - {acc.borrower_name} ({acc.account_id} - {acc.status})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              {/* Left Column: Pricing & Reconciliation parameters */}
-              <div className="lg:col-span-4 space-y-4">
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">Deterministic Offer Matrix</h3>
-                      <p className="text-[11px] text-slate-500">Firestore Live Record Synchronized</p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                      {dpdTier}
-                    </span>
-                  </div>
+            {/* Sub-Tab 3: Hardship Proof Upload */}
+            {whatsappSubTab === 'hardship_upload' && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Upload className="w-5 h-5 text-emerald-400" />
+                  Compassionate Hardship Proof &amp; GCS Upload (Simulated WhatsApp Doc Flow)
+                </h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Borrower category: <strong className="text-white">{activeAccount.hardship_category}</strong>. Uploading termination letters, medical bills, or bank statements updates Firestore and links the document to Google Cloud Storage (`GCS_ARTIFACT_URI`).
+                </p>
 
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block text-slate-500 font-medium mb-1">Principal (₹)</label>
-                      <input 
-                        type="number" value={principal} 
-                        onChange={(e) => setPrincipal(Number(e.target.value))} 
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-semibold text-slate-900 focus:outline-none focus:border-emerald-500" 
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-500 font-medium mb-1">Total Book Dues (₹)</label>
-                      <input 
-                        type="number" value={bookDues} 
-                        onChange={(e) => setBookDues(Number(e.target.value))} 
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-semibold text-slate-900 focus:outline-none focus:border-emerald-500" 
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5 pt-2">
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 flex items-center justify-between">
-                      <div>
-                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Anchor Offer</span>
-                        <span className="font-mono font-bold text-slate-900 text-sm">₹{principal.toLocaleString('en-IN')}</span>
-                      </div>
-                      <span className="text-[11px] font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">100% Interest Waiver</span>
-                    </div>
-
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 flex items-center justify-between">
-                      <div>
-                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Target Counter-Offer</span>
-                        <span className="font-mono font-bold text-teal-700 text-sm">₹{Math.round(principal * 0.8).toLocaleString('en-IN')}</span>
-                      </div>
-                      <span className="text-[11px] font-medium text-teal-600 bg-teal-50 px-2 py-0.5 rounded">Or 3 EMIs</span>
-                    </div>
-
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 flex items-center justify-between">
-                      <div>
-                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Hard Floor Minimum</span>
-                        <span className="font-mono font-bold text-amber-700 text-sm">₹{Math.round(principal * 0.65).toLocaleString('en-IN')}</span>
-                      </div>
-                      <span className="text-[11px] font-medium text-amber-600 bg-amber-50 px-2 py-0.5 rounded">65% Waiver</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
-                  <h4 className="text-xs uppercase tracking-wider font-bold text-slate-500 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                    Borrower Test Scenarios
-                  </h4>
-                  <div className="space-y-1.5">
-                    {testScenarios.map((scen, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => handleSendMessage(scen.text)}
-                        className="w-full text-left text-xs bg-slate-50 hover:bg-emerald-50 text-slate-700 hover:text-emerald-900 p-2.5 rounded-xl border border-slate-200 hover:border-emerald-200 transition flex items-center justify-between group"
-                      >
-                        <span>{scen.label}</span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600 transition" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Right Column: Chat Window */}
-              <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden h-[680px]">
-                <div className="bg-slate-900 text-white p-4 flex items-center justify-between border-b border-slate-800">
-                  <div className="flex items-center gap-3">
-                    <div className="relative">
-                      <div className="w-10 h-10 rounded-full bg-emerald-500 text-slate-950 font-bold flex items-center justify-center text-sm shadow">
-                        AR
-                      </div>
-                      <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-400 rounded-full border-2 border-slate-900"></span>
-                    </div>
-                    <div>
-                      <h3 className="font-bold text-sm">Aarav • SettleSphere AI Negotiator</h3>
-                      <p className="text-[11px] text-slate-400">Phoenix ARC Trust • Encrypted Session</p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {escalatedCategory ? (
-                      <span className="px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 flex items-center gap-1.5 animate-pulse">
-                        <AlertOctagon className="w-3.5 h-3.5" />
-                        Escalated: {escalatedCategory}
-                      </span>
-                    ) : settledAmount ? (
-                      <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Settled: ₹{settledAmount.toLocaleString('en-IN')}
-                      </span>
-                    ) : (
-                      <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                        Stage: {offerStage.toUpperCase()}
-                      </span>
+                <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-medium text-slate-300">Current Hardship Status: <span className="text-emerald-400 font-semibold">{activeAccount.hardship_doc_status}</span></p>
+                    {activeAccount.gcs_artifact_uri && (
+                      <p className="text-[11px] font-mono text-purple-400 mt-1 break-all">GCS URI: {activeAccount.gcs_artifact_uri}</p>
                     )}
                   </div>
+                  <label className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition shadow-md shrink-0">
+                    <span>Upload Proof Document (PDF/JPG)</span>
+                    <input 
+                      type="file" 
+                      accept=".pdf,.jpg,.png,.jpeg" 
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          const uri = await uploadHardshipDocument(activeAccount.account_id, file);
+                          alert(`Document uploaded successfully! GCS URI: ${uri}`);
+                          loadData();
+                        }
+                      }} 
+                      className="hidden" 
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Active WhatsApp Simulator & Chat */}
+            {whatsappSubTab !== 'hardship_upload' && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl flex flex-col shadow-xl overflow-hidden h-[540px]">
+                <div className="bg-slate-950 border-b border-slate-800 p-4 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-full bg-emerald-600/20 text-emerald-400 font-bold flex items-center justify-center text-xs shrink-0">
+                      WA
+                    </div>
+                    <div>
+                      <h4 className="font-semibold text-white text-sm">WhatsApp Business • Aarav (SettleSphere AI)</h4>
+                      <p className="text-[11px] text-slate-400">Scenario Mode: <strong className="text-emerald-400">{whatsappSubTab.toUpperCase()}</strong></p>
+                    </div>
+                  </div>
+                  <span className="hidden sm:inline-block text-xs font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-1 rounded-full">
+                    End-to-End Encrypted
+                  </span>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-4 whatsapp-bg">
+                <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gradient-to-b from-slate-950/60 to-slate-900">
                   {messages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
-                    >
-                      <div className="flex items-center gap-2 mb-1 text-[11px] text-slate-500">
-                        <span>{msg.role === 'user' ? borrowerName : 'Aarav (SettleSphere)'}</span>
+                    <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                      <div className="flex items-center gap-2 mb-1 text-[11px] text-slate-400">
+                        <span>{msg.role === 'user' ? activeAccount.borrower_name : 'Aarav'}</span>
                         <span>•</span>
                         <span>{msg.timestamp}</span>
                       </div>
-                      <div
-                        className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm ${
-                          msg.role === 'user'
-                            ? 'bg-emerald-600 text-white rounded-tr-none'
-                            : 'bg-white text-slate-900 border border-slate-200 rounded-tl-none'
-                        }`}
-                      >
+                      <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-md ${
+                        msg.role === 'user' ? 'bg-emerald-600 text-white rounded-tr-none' : 'bg-slate-800 text-slate-100 border border-slate-700 rounded-tl-none'
+                      }`}>
                         {msg.content}
                       </div>
                     </div>
                   ))}
                   {loading && (
-                    <div className="flex items-center gap-2 text-slate-500 text-xs italic bg-white/80 p-3 rounded-xl w-fit shadow-sm">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                      Aarav is analyzing Firestore record state & RBI 2026 guardrails...
+                    <div className="flex items-center gap-2 text-slate-400 text-xs italic bg-slate-800/50 p-3 rounded-xl w-fit">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                      Aarav is evaluating compliance &amp; Firestore state...
                     </div>
                   )}
                   <div ref={messagesEndRef} />
                 </div>
 
-                <div className="p-4 bg-white border-t border-slate-200">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleSendMessage();
-                    }}
-                    className="flex items-center gap-2"
-                  >
+                <div className="p-4 bg-slate-950 border-t border-slate-800">
+                  <form onSubmit={(e) => { e.preventDefault(); handleSendMessage(); }} className="flex items-center gap-2">
                     <input
                       type="text"
                       value={inputMessage}
                       onChange={(e) => setInputMessage(e.target.value)}
-                      placeholder={`Reply as ${borrowerName} ...`}
-                      className="flex-1 bg-slate-100 border border-slate-300 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:border-emerald-600 transition"
+                      placeholder={`Reply as ${activeAccount.borrower_name}...`}
+                      className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
                       disabled={loading}
                     />
-                    <button
-                      type="submit"
-                      disabled={loading || !inputMessage.trim()}
-                      className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white p-3 rounded-xl transition flex items-center justify-center shadow-md"
-                    >
+                    <button type="submit" disabled={loading || !inputMessage.trim()} className="bg-emerald-600 hover:bg-emerald-500 text-white p-3 rounded-xl transition cursor-pointer shrink-0">
                       <Send className="w-4 h-4" />
                     </button>
                   </form>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 
         {/* =================================================================== */}
-        {/* TAB 3: ARC HEAD CSV & RECORDS MANAGER (FIREBASE)                    -->
+        {/* TAB 3: SHEET 1 - ARC MANAGER UPLOAD & APPROVALS                     -->
         {/* =================================================================== */}
-        {activeTab === 'arc_manager' && (
+        {activeTab === 'sheet1_manager' && (
           <div className="space-y-6">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
-              
-              {/* Header & Actions */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-6">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
                 <div>
-                  <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-                    <Database className="w-6 h-6 text-emerald-600" />
-                    ARC Head Records & Bulk CSV Manager (Firebase Firestore)
+                  <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                    <FileSpreadsheet className="w-6 h-6 text-emerald-400" />
+                    Sheet 1: ARC Manager Counter-Offer &amp; Approval Sheet
                   </h2>
-                  <p className="text-sm text-slate-500 mt-1">
-                    Upload revised customer CSV batches, inspect live records, edit individual accounts, and manage automated backup snapshots.
+                  <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                    Manage bare-minimum account attributes, discount approval flags (`counter_offer_approval_required`), and document sign-offs.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
                   <button
-                    onClick={downloadCsvTemplate}
-                    className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition flex items-center gap-2 border border-slate-300"
+                    onClick={downloadSheet1Template}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition flex items-center gap-2 border border-slate-700 cursor-pointer"
                   >
-                    <Download className="w-4 h-4 text-emerald-600" />
-                    Download CSV Template
+                    <Download className="w-4 h-4 text-emerald-400" />
+                    Download Sheet 1 Template
                   </button>
 
-                  <label className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center gap-2 cursor-pointer shadow-md shadow-emerald-950/20">
+                  <label className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center gap-2 cursor-pointer shadow-lg">
                     <Upload className="w-4 h-4" />
                     <span>Upload Revised CSV (Auto-Backup)</span>
                     <input type="file" accept=".csv" onChange={handleFileUpload} className="hidden" />
@@ -831,82 +855,230 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Upload Status Banner */}
               {isUploading && (
-                <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl flex items-center gap-3 text-blue-800 text-sm animate-pulse">
-                  <RefreshCw className="w-5 h-5 animate-spin text-blue-600" />
+                <div className="bg-blue-950/60 border border-blue-900/60 p-4 rounded-xl flex items-center gap-3 text-blue-300 text-sm animate-pulse">
+                  <RefreshCw className="w-5 h-5 animate-spin text-blue-400" />
                   <span>{uploadMessage}</span>
                 </div>
               )}
               {uploadMessage && !isUploading && (
-                <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-xl flex items-center gap-3 text-emerald-800 text-sm">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                <div className="bg-emerald-950/60 border border-emerald-900/60 p-4 rounded-xl flex items-center gap-3 text-emerald-300 text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                   <span>{uploadMessage}</span>
                 </div>
               )}
 
-              {/* Summary Stats */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
-                  <p className="text-xs text-slate-500 font-medium">Total Uploaded Customers</p>
-                  <p className="text-2xl font-extrabold text-slate-900 font-mono mt-1">{customers.length}</p>
+              {/* Sheet 1 Table */}
+              <div className="overflow-x-auto border border-slate-800 rounded-xl">
+                <table className="w-full text-left text-xs whitespace-nowrap">
+                  <thead className="bg-slate-950 text-slate-300 font-semibold border-b border-slate-800">
+                    <tr>
+                      <th className="p-3">Account ID</th>
+                      <th className="p-3">Borrower Name</th>
+                      <th className="p-3">Principal (₹)</th>
+                      <th className="p-3">Anchor Offer (₹)</th>
+                      <th className="p-3">Target Offer (₹)</th>
+                      <th className="p-3">Hard Floor (₹)</th>
+                      <th className="p-3">Gated Approval?</th>
+                      <th className="p-3">Hardship Category</th>
+                      <th className="p-3">Doc Verified?</th>
+                      <th className="p-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800 text-slate-200">
+                    {accounts.map((acc, idx) => (
+                      <tr key={acc.account_id || idx} className="hover:bg-slate-950/60">
+                        <td className="p-3 font-mono font-bold text-slate-300">{acc.account_id}</td>
+                        <td className="p-3 font-semibold text-white">{acc.borrower_name}</td>
+                        <td className="p-3 font-mono">₹{acc.principal?.toLocaleString('en-IN')}</td>
+                        <td className="p-3 font-mono text-emerald-400">₹{acc.anchor_offer_inr?.toLocaleString('en-IN')}</td>
+                        <td className="p-3 font-mono text-teal-400">₹{acc.target_offer_inr?.toLocaleString('en-IN')}</td>
+                        <td className="p-3 font-mono text-amber-400">₹{acc.hard_floor_inr?.toLocaleString('en-IN')}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${acc.counter_offer_approval_required === 'Yes' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-300'}`}>
+                            {acc.counter_offer_approval_required}
+                          </span>
+                        </td>
+                        <td className="p-3 text-slate-400">{acc.hardship_category}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${acc.manager_doc_verified === 'Yes' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                            {acc.manager_doc_verified}
+                          </span>
+                        </td>
+                        <td className="p-3 text-right flex items-center justify-end gap-2">
+                          <button
+                            onClick={() => {
+                              const newApproval = acc.counter_offer_approval_required === 'Yes' ? 'No' : 'Yes';
+                              updateAccountRecord(acc.account_id, { counter_offer_approval_required: newApproval });
+                              logAuditTrail(`Toggled approval required for ${acc.account_id} to ${newApproval}`, 'info');
+                              loadData();
+                            }}
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-medium transition cursor-pointer text-[11px]"
+                          >
+                            Toggle Gated
+                          </button>
+                          <button
+                            onClick={() => handleDeleteAccount(acc.account_id)}
+                            className="p-1.5 bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 rounded-lg transition cursor-pointer"
+                            title="Delete / Settle Account"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Safety Backups */}
+              <div className="space-y-3 pt-4 border-t border-slate-800">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <History className="w-4 h-4 text-blue-400" />
+                  Automated Safety Backups &amp; Rollback Snapshots
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {backups.map((b) => (
+                    <div key={b.id} className="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                      <div>
+                        <div className="flex justify-between items-start mb-1">
+                          <span className="text-xs font-bold text-white">{b.description}</span>
+                          <span className="text-[10px] font-mono text-slate-500">{new Date(b.timestamp).toLocaleString()}</span>
+                        </div>
+                        <p className="text-xs text-slate-400">Records archived: <strong className="font-mono text-slate-200">{b.record_count}</strong></p>
+                      </div>
+                      <button
+                        onClick={async () => {
+                          if (confirm('Restore this backup snapshot?')) {
+                            await restoreBackup(b.records);
+                            loadData();
+                          }
+                        }}
+                        className="w-full py-2 bg-blue-950/60 hover:bg-blue-900/60 text-blue-300 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 border border-blue-900/50 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Restore Snapshot
+                      </button>
+                    </div>
+                  ))}
+                  {backups.length === 0 && (
+                    <p className="text-xs text-slate-500 italic col-span-3">No backups created yet. Upload a CSV to generate safety snapshots.</p>
+                  )}
                 </div>
-                <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
-                  <p className="text-xs text-slate-500 font-medium">Total Principal Portfolio</p>
-                  <p className="text-2xl font-extrabold text-emerald-700 font-mono mt-1">
-                    ₹{customers.reduce((acc, c) => acc + (Number(c.principal) || 0), 0).toLocaleString('en-IN')}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* TAB 4: SHEET 3 - DAILY LOG (YESTERDAY VS TODAY)                     -->
+        {/* =================================================================== */}
+        {activeTab === 'sheet3_dailylog' && (
+          <div className="space-y-6">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-6">
+              <div className="flex justify-between items-center border-b border-slate-800 pb-5">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                    <Activity className="w-6 h-6 text-emerald-400" />
+                    Sheet 3: Daily Conversation Log (Yesterday vs. Today)
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                    Filterable daily conversation log showing intent-to-pay levels, yesterday vs today delta updates, and smart next-action rules.
                   </p>
-                </div>
-                <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
-                  <p className="text-xs text-slate-500 font-medium">Total Book Dues</p>
-                  <p className="text-2xl font-extrabold text-rose-600 font-mono mt-1">
-                    ₹{customers.reduce((acc, c) => acc + (Number(c.total_book_dues) || 0), 0).toLocaleString('en-IN')}
-                  </p>
-                </div>
-                <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
-                  <p className="text-xs text-slate-500 font-medium">Safety Backup Snapshots</p>
-                  <p className="text-2xl font-extrabold text-blue-600 font-mono mt-1">{backups.length} Available</p>
                 </div>
               </div>
 
-              {/* Live Records Table */}
+              <div className="overflow-x-auto border border-slate-800 rounded-xl">
+                <table className="w-full text-left text-xs whitespace-nowrap">
+                  <thead className="bg-slate-950 text-slate-300 font-semibold border-b border-slate-800">
+                    <tr>
+                      <th className="p-3">Account ID</th>
+                      <th className="p-3">Borrower</th>
+                      <th className="p-3">Yesterday's Update (Dec 10)</th>
+                      <th className="p-3">Today's Update (Dec 11)</th>
+                      <th className="p-3">Intent Level</th>
+                      <th className="p-3">Committed / Proposed (₹)</th>
+                      <th className="p-3">Smart Next-Action Rule</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800 text-slate-200">
+                    {accounts.map((acc, idx) => (
+                      <tr key={acc.account_id || idx} className="hover:bg-slate-950/60">
+                        <td className="p-3 font-mono font-bold text-slate-300">{acc.account_id}</td>
+                        <td className="p-3 font-semibold text-white">{acc.borrower_name}</td>
+                        <td className="p-3 text-slate-400">{acc.yesterday_update || 'Initial bot outreach dispatched'}</td>
+                        <td className="p-3 text-slate-200 font-medium">{acc.today_update || 'Awaiting borrower WhatsApp reply'}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            acc.intent_to_pay_level === 'High' ? 'bg-emerald-500/20 text-emerald-300' :
+                            acc.intent_to_pay_level === 'Medium' ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-300'
+                          }`}>
+                            {acc.intent_to_pay_level || 'Low'}
+                          </span>
+                        </td>
+                        <td className="p-3 font-mono font-bold">₹{acc.committed_or_proposed_inr?.toLocaleString('en-IN') || '0'}</td>
+                        <td className="p-3 text-emerald-400 font-medium">{acc.smart_next_action_rule || 'Follow up within 24h'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* TAB 5: SHEET 2 - FIREBASE MASTER & AUDIT TRAIL                      -->
+        {/* =================================================================== */}
+        {activeTab === 'sheet2_master' && (
+          <div className="space-y-6">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-6">
+              <div className="flex justify-between items-center border-b border-slate-800 pb-5">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                    <Database className="w-6 h-6 text-emerald-400" />
+                    Sheet 2: Firebase Backend Master &amp; Immutable Audit Trail
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                    51-column backend representation, UTR &amp; 45-day attribution tags, kill-switch status, GCS artifact links, and audit logs.
+                  </p>
+                </div>
+              </div>
+
               <div className="space-y-3">
-                <h3 className="text-sm font-bold text-slate-900">Live Firestore Customer Records</h3>
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                <h3 className="text-sm font-bold text-white">Master Account Synchronization View</h3>
+                <div className="overflow-x-auto border border-slate-800 rounded-xl">
+                  <table className="w-full text-left text-xs whitespace-nowrap">
+                    <thead className="bg-slate-950 text-slate-300 font-semibold border-b border-slate-800">
                       <tr>
                         <th className="p-3">Account ID</th>
-                        <th className="p-3">Borrower Name</th>
-                        <th className="p-3">Product Type</th>
-                        <th className="p-3">Principal (₹)</th>
-                        <th className="p-3">Book Dues (₹)</th>
-                        <th className="p-3">DPD</th>
-                        <th className="p-3">Status</th>
-                        <th className="p-3 text-right">Actions</th>
+                        <th className="p-3">Resolution Status</th>
+                        <th className="p-3">Channel</th>
+                        <th className="p-3">Realized (₹)</th>
+                        <th className="p-3">UTR Reference</th>
+                        <th className="p-3">Attribution Tag</th>
+                        <th className="p-3">Fee Eligible</th>
+                        <th className="p-3">Kill-Switch</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {customers.map((c, idx) => (
-                        <tr key={c.account_id || idx} className="hover:bg-slate-50">
-                          <td className="p-3 font-mono font-bold text-slate-800">{c.account_id}</td>
-                          <td className="p-3 font-semibold text-slate-900">{c.borrower_name}</td>
-                          <td className="p-3 text-slate-600">{c.product_type}</td>
-                          <td className="p-3 font-mono">₹{(Number(c.principal) || 0).toLocaleString('en-IN')}</td>
-                          <td className="p-3 font-mono text-rose-600">₹{(Number(c.total_book_dues) || 0).toLocaleString('en-IN')}</td>
-                          <td className="p-3 font-mono font-bold">{c.dpd} DPD</td>
+                    <tbody className="divide-y divide-slate-800 text-slate-200">
+                      {accounts.map((acc, idx) => (
+                        <tr key={acc.account_id || idx} className="hover:bg-slate-950/60">
+                          <td className="p-3 font-mono font-bold text-slate-300">{acc.account_id}</td>
+                          <td className="p-3 font-semibold text-white">{acc.account_resolution_status || 'ACTIVE_AI_OUTREACH'}</td>
+                          <td className="p-3 text-slate-400">{acc.settlement_channel || 'NONE'}</td>
+                          <td className="p-3 font-mono font-bold text-emerald-400">₹{acc.realized_amount_inr?.toLocaleString('en-IN') || '0'}</td>
+                          <td className="p-3 font-mono text-slate-300">{acc.utr_reference_no || '—'}</td>
                           <td className="p-3">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                              {c.status || 'ACTIVE'}
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-blue-500/20 text-blue-300">
+                              {acc.attribution_tag || 'UNATTRIBUTED_DIRECT'}
                             </span>
                           </td>
-                          <td className="p-3 text-right">
-                            <button
-                              onClick={() => setEditingCustomer(c)}
-                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-medium transition"
-                            >
-                              Edit
-                            </button>
+                          <td className="p-3 font-bold">{acc.fee_eligible_flag || 'Yes'}</td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${acc.outreach_kill_switch === 'HALTED_IMMEDIATE' ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                              {acc.outreach_kill_switch || 'ACTIVE'}
+                            </span>
                           </td>
                         </tr>
                       ))}
@@ -915,277 +1087,125 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Automated Backups & Recovery History */}
-              <div className="space-y-3 pt-4 border-t border-slate-100">
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <History className="w-4 h-4 text-blue-600" />
-                  Automated Safety Backups & Rollback History
+              <div className="space-y-3 pt-6 border-t border-slate-800">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-emerald-400" />
+                  Immutable Compliance &amp; Audit Trail ({auditLogs.length} Events)
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Every time a new CSV is uploaded, the system automatically archives the previous dataset here so you can restore instantly if any mistakes occur.
-                </p>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {backups.map((b) => (
-                    <div key={b.id} className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex flex-col justify-between space-y-3">
-                      <div>
-                        <div className="flex justify-between items-start mb-1">
-                          <span className="text-xs font-bold text-slate-900">{b.description}</span>
-                          <span className="text-[10px] font-mono text-slate-400">{new Date(b.timestamp).toLocaleString()}</span>
-                        </div>
-                        <p className="text-xs text-slate-600">Records archived: <strong className="font-mono">{b.record_count}</strong></p>
+                <div className="space-y-2 font-mono text-xs">
+                  {auditLogs.map((log, idx) => (
+                    <div key={log.id || idx} className="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <span className="text-slate-500">{new Date(log.timestamp).toLocaleTimeString()}</span>
+                        <span className={log.type === 'danger' ? 'text-rose-400 font-bold' : log.type === 'success' ? 'text-emerald-400 font-bold' : 'text-slate-300'}>
+                          {log.event}
+                        </span>
                       </div>
-                      <button
-                        onClick={() => handleRestoreBackup(b.records)}
-                        className="w-full py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 border border-blue-200"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Restore This Snapshot
-                      </button>
+                      <span className="text-[10px] bg-slate-900 text-slate-300 px-2.5 py-1 rounded border border-slate-800 font-bold">
+                        {log.type.toUpperCase()}
+                      </span>
                     </div>
                   ))}
-                  {backups.length === 0 && (
-                    <p className="text-xs text-slate-400 italic col-span-3">No backups created yet. Upload a CSV to generate the first safety snapshot.</p>
-                  )}
                 </div>
               </div>
-
             </div>
           </div>
         )}
 
-        {/* Edit Modal */}
-        {editingCustomer && (
-          <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-              <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-                <h3 className="font-bold text-slate-900 text-lg">Edit Customer Record</h3>
-                <button onClick={() => setEditingCustomer(null)} className="text-slate-400 hover:text-slate-700">✕</button>
+      {showAddModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+            <div className="flex justify-between items-center border-b border-slate-800 pb-4">
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <Plus className="w-5 h-5 text-emerald-400" />
+                Add New Demo Account (Realtime Firestore Sync)
+              </h3>
+              <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAddNewAccount} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">Account ID</label>
+                <input
+                  type="text"
+                  value={newAccountId}
+                  onChange={(e) => setNewAccountId(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                  required
+                />
               </div>
-
-              <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">Borrower Name</label>
+                <input
+                  type="text"
+                  value={newBorrowerName}
+                  onChange={(e) => setNewBorrowerName(e.target.value)}
+                  placeholder="e.g. Vikramaditya Rao"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">Product Type</label>
+                <select
+                  value={newProductType}
+                  onChange={(e) => setNewProductType(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none"
+                >
+                  <option value="Personal Loan">Personal Loan</option>
+                  <option value="Credit Card">Credit Card</option>
+                  <option value="SME Business Loan">SME Business Loan</option>
+                  <option value="Consumer Durable">Consumer Durable</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-slate-600 font-medium mb-1">Account ID</label>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">Principal (₹)</label>
                   <input
-                    type="text"
-                    value={editingCustomer.account_id}
-                    disabled
-                    className="w-full px-3 py-2 rounded-lg bg-slate-100 border border-slate-300 font-mono text-slate-600"
+                    type="number"
+                    value={newPrincipal}
+                    onChange={(e) => setNewPrincipal(Number(e.target.value))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white font-mono focus:outline-none"
+                    required
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-600 font-medium mb-1">Borrower Name</label>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">Total Book Dues (₹)</label>
                   <input
-                    type="text"
-                    value={editingCustomer.borrower_name}
-                    onChange={(e) => setEditingCustomer({...editingCustomer, borrower_name: e.target.value})}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-slate-900"
+                    type="number"
+                    value={newBookDues}
+                    onChange={(e) => setNewBookDues(Number(e.target.value))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white font-mono focus:outline-none"
+                    required
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-600 font-medium mb-1">Principal (₹)</label>
-                    <input
-                      type="number"
-                      value={editingCustomer.principal}
-                      onChange={(e) => setEditingCustomer({...editingCustomer, principal: Number(e.target.value)})}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-600 font-medium mb-1">Total Book Dues (₹)</label>
-                    <input
-                      type="number"
-                      value={editingCustomer.total_book_dues}
-                      onChange={(e) => setEditingCustomer({...editingCustomer, total_book_dues: Number(e.target.value)})}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-600 font-medium mb-1">DPD (Days Past Due)</label>
-                    <input
-                      type="number"
-                      value={editingCustomer.dpd}
-                      onChange={(e) => setEditingCustomer({...editingCustomer, dpd: Number(e.target.value)})}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-600 font-medium mb-1">Product Type</label>
-                    <input
-                      type="text"
-                      value={editingCustomer.product_type}
-                      onChange={(e) => setEditingCustomer({...editingCustomer, product_type: e.target.value})}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-slate-900"
-                    />
-                  </div>
-                </div>
               </div>
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
                 <button
-                  onClick={() => setEditingCustomer(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition"
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
-                  onClick={handleSaveEditedRecord}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition flex items-center gap-1.5 shadow-md"
+                  type="submit"
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-lg cursor-pointer flex items-center gap-1.5"
                 >
-                  <Save className="w-4 h-4" />
-                  Save Changes
+                  <Plus className="w-4 h-4" />
+                  Save &amp; Sync to Ledger
                 </button>
               </div>
-            </div>
+            </form>
           </div>
-        )}
-
-        {/* =================================================================== */}
-        {/* OTHER TABS (Audit, Matrix, Sanction)                              -->
-        {/* =================================================================== */}
-        {activeTab === 'audit' && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
-              <div className="flex justify-between items-center mb-6">
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900">RBI 2026 Responsible Business Conduct Audit Trail</h2>
-                  <p className="text-sm text-slate-500">Immutable ledger of AI negotiation events, privacy lock checks, and compliance triggers.</p>
-                </div>
-                <button onClick={() => setAuditLogs([])} className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl transition font-semibold">
-                  Clear Logs
-                </button>
-              </div>
-
-              <div className="space-y-2 font-mono text-xs">
-                {auditLogs.map((log) => (
-                  <div key={log.id} className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <span className="text-slate-400">{log.timestamp}</span>
-                      <span className={log.type === 'danger' ? 'text-rose-600 font-bold' : log.type === 'success' ? 'text-emerald-700 font-bold' : 'text-slate-800'}>
-                        {log.event}
-                      </span>
-                    </div>
-                    <span className="text-[10px] bg-white text-slate-600 px-2.5 py-1 rounded border border-slate-200 font-bold">
-                      {log.type.toUpperCase()}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'matrix' && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-xl font-bold text-slate-900 mb-2">Deterministic OTS Pricing Matrix</h2>
-              <p className="text-sm text-slate-500 mb-6">Detailed breakdown of approved discount thresholds for active Firestore account.</p>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5">
-                  <span className="text-xs uppercase font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">Step 1 (Opening)</span>
-                  <h3 className="font-bold text-slate-900 text-base mt-3 mb-1">Anchor Offer</h3>
-                  <div className="text-2xl font-bold text-emerald-700 font-mono mb-2">₹{principal.toLocaleString('en-IN')}</div>
-                  <p className="text-xs text-slate-600 mb-4">100% interest & penalty waiver.</p>
-                  <button onClick={() => { setSettledAmount(principal); setOfferStage('settled'); setActiveTab('sanction'); }} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-semibold text-xs transition">
-                    Select & Issue Sanction Letter
-                  </button>
-                </div>
-
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5">
-                  <span className="text-xs uppercase font-bold text-teal-700 bg-teal-100 px-2.5 py-1 rounded-full">Step 2 (Target)</span>
-                  <h3 className="font-bold text-slate-900 text-base mt-3 mb-1">Target Counter</h3>
-                  <div className="text-2xl font-bold text-teal-700 font-mono mb-2">₹{Math.round(principal * 0.8).toLocaleString('en-IN')}</div>
-                  <p className="text-xs text-slate-600 mb-4">Unlocked after refusal. 20% off principal or 3 EMIs.</p>
-                  <button onClick={() => { setSettledAmount(Math.round(principal * 0.8)); setOfferStage('settled'); setActiveTab('sanction'); }} className="w-full bg-teal-600 hover:bg-teal-500 text-white py-2.5 rounded-xl font-semibold text-xs transition">
-                    Select & Issue Sanction Letter
-                  </button>
-                </div>
-
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5">
-                  <span className="text-xs uppercase font-bold text-amber-700 bg-amber-100 px-2.5 py-1 rounded-full">Step 3 (Floor)</span>
-                  <h3 className="font-bold text-slate-900 text-base mt-3 mb-1">Hard Floor</h3>
-                  <div className="text-2xl font-bold text-amber-700 font-mono mb-2">₹{Math.round(principal * 0.65).toLocaleString('en-IN')}</div>
-                  <p className="text-xs text-slate-600 mb-4">Absolute walk-away minimum (65% waiver).</p>
-                  <button onClick={() => { setSettledAmount(Math.round(principal * 0.65)); setOfferStage('settled'); setActiveTab('sanction'); }} className="w-full bg-amber-600 hover:bg-amber-500 text-white py-2.5 rounded-xl font-semibold text-xs transition">
-                    Select & Issue Sanction Letter
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'sanction' && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div className="bg-white text-slate-900 rounded-2xl p-8 shadow-xl border border-slate-200">
-              <div className="border-b border-slate-200 pb-6 mb-6 flex justify-between items-start">
-                <div>
-                  <h2 className="text-xl font-extrabold text-slate-900">OMKARA ASSETS RECONSTRUCTION PVT. LTD. / PHOENIX ARC</h2>
-                  <p className="text-xs text-slate-500 mt-1">SettleSphere Resolution Desk • Empaneled Recovery Partner</p>
-                  <p className="text-[11px] text-slate-400">Date: {new Date().toLocaleDateString()}</p>
-                </div>
-                <span className="bg-emerald-100 text-emerald-800 text-xs px-3 py-1 rounded-full font-bold">
-                  OTS SANCTION LETTER
-                </span>
-              </div>
-
-              <div className="space-y-4 text-sm mb-6">
-                <p>To,</p>
-                <p className="font-semibold text-slate-900">{borrowerName}<br />Account Reference: Firestore Active Record</p>
-                
-                <p className="text-slate-700 leading-relaxed">
-                  Dear Borrower, <br />
-                  With reference to your ongoing discussions with SettleSphere Resolution Desk, we are pleased to offer you a One-Time Settlement (OTS) for your written-off retail loan account under RBI Fair Practices guidelines.
-                </p>
-
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Total Book Dues:</span>
-                    <span className="line-through font-mono">₹{bookDues.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Principal Outstanding:</span>
-                    <span className="font-mono">₹{principal.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-emerald-700">
-                    <span>Approved Settlement Amount:</span>
-                    <span className="font-mono text-lg">₹{settledAmount ? settledAmount.toLocaleString('en-IN') : Math.round(principal * 0.8).toLocaleString('en-IN')}</span>
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-500">
-                  * Validity: Valid for 7 working days upon remittance. Account status will be updated to "Settled" with credit bureaus.
-                </p>
-              </div>
-
-              <div className="border-t border-slate-200 pt-4 mb-6 text-xs text-slate-500">
-                <p className="font-semibold text-slate-700 mb-1">Grievance Redressal Officer (GRO):</p>
-                <p>Mr. V. Kulkarni | Email: <a href="mailto:gro@omkaraarc-demo.in" className="text-emerald-600 underline">gro@omkaraarc-demo.in</a></p>
-              </div>
-
-              <div className="flex items-center gap-4">
-                <button
-                  onClick={() => alert("Simulating UPI / NetBanking payment gateway for OTS... Payment Successful!")}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-3 rounded-xl text-sm transition shadow-md text-center"
-                >
-                  Pay ₹{settledAmount ? settledAmount.toLocaleString('en-IN') : Math.round(principal * 0.8).toLocaleString('en-IN')} Now (UPI / NetBanking)
-                </button>
-                <button onClick={() => window.print()} className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium py-3 px-6 rounded-xl text-sm transition">
-                  Download PDF
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        </div>
+      )}
 
       </main>
 
-      <footer className="bg-slate-900 border-t border-slate-800 py-4 px-6 text-center text-xs text-slate-400 mt-auto">
-        SettleSphere Resolution Desk • Phoenix ARC / Omkara Trust. All rights reserved. RBI Fair Practices Code 2026 Compliant.
+      <footer className="bg-slate-900 border-t border-slate-800 py-4 px-6 text-center text-xs text-slate-500 mt-auto">
+        SettleSphere AI • Phoenix ARC / Omkara Trust Edition. All rights reserved. RBI Fair Practices Code 2026 Compliant.
       </footer>
     </div>
   );
