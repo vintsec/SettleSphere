@@ -19,7 +19,7 @@ async function startServer() {
   const apiKey = process.env.GEMINI_API_KEY;
   const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
-  // API endpoint for Aarav AI Negotiator
+  // API endpoint for Aarav - SettleSphere Amicable Settlement Advisor (Gemini Powered)
   app.post('/api/negotiate', async (req, res) => {
     try {
       const { 
@@ -30,79 +30,73 @@ async function startServer() {
         principal = 85000, 
         bookDues = 128500,
         accountResolutionStatus = 'ACTIVE_AI_OUTREACH',
-        settlementChannel = 'NONE',
-        realizedAmountInr = 0,
-        utrReferenceNo = '',
-        settlementDate = '',
-        lastAiTouchpointDate = new Date().toISOString(),
-        attributionTag = 'UNATTRIBUTED_DIRECT',
-        feeEligibleFlag = 'Yes',
         outreachKillSwitch = 'ACTIVE',
-        customRuleOverride = 'NONE'
+        anchorOfferInr,
+        targetOfferInr,
+        hardFloorInr,
+        counterOfferApprovalRequired = 'No',
+        hardshipCategory = 'None',
+        productType = 'Personal Loan',
+        accountId = 'ACC-9842',
+        maxTranches = 3,
+        minUpfrontInr = 20000
       } = req.body;
 
+      const anchor = Number(anchorOfferInr || principal);
+      const target = Number(targetOfferInr || Math.round(anchor * 0.8));
+      const floor = Number(hardFloorInr || Math.round(anchor * 0.65));
+
       if (!ai) {
-        // Fallback rule-based simulator if GEMINI_API_KEY is missing
         return res.json({
-          reply: `Hello! This is Aarav from SettleSphere Resolution Desk for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC. Am I speaking with ${borrowerName}? Please confirm your Year of Birth for verification.`,
-          newVerificationStatus: false,
+          reply: `Namaste ${borrowerName}. This is Aarav, Amicable Settlement Advisor from SettleSphere for Omkara ARC / Phoenix ARC. Regarding your ${productType} account (${accountId}), we are reaching out with a friendly One-Time Settlement (OTS) offer to close your account amicably. No recovery calls—feel free to chat comfortably here. Your total dues are ₹${Number(bookDues).toLocaleString('en-IN')}, and we can close this for an anchor settlement of ₹${anchor.toLocaleString('en-IN')}. How can we assist you today?`,
+          newVerificationStatus: true,
           newOfferStage: 'anchor',
           escalated: false,
-          escalationCategory: null
+          escalationCategory: null,
+          modelUsed: 'Rule/Local Fallback'
         });
       }
 
-      const anchorOffer = Number(principal);
-      const targetOffer = Math.round(Number(principal) * 0.8);
-      const floorOffer = Math.round(Number(principal) * 0.65);
+      const systemInstruction = `You are "Aarav — SettleSphere Amicable Settlement Advisor", a warm, helpful concierge assistant representing SettleSphere Resolution Desk, an empaneled recovery partner for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC. Your live knowledge base is the selected customer's Firestore row.
 
-      const systemInstruction = `You are "Aarav", an authorized AI Debt Resolution & Negotiation Specialist representing SettleSphere Resolution Desk, an empaneled recovery partner for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC (acting on behalf of the original lender).
+CUSTOMER & ACCOUNT ROW CONTEXT:
+- Account ID & Trust: ${accountId} | OMKARA-PHOENIX-TRST-04
+- Borrower Name: ${borrowerName}
+- Product Type: ${productType}
+- Principal Outstanding: ₹${anchor.toLocaleString('en-IN')}
+- Total Book Dues (Principal + Interest/Penalties): ₹${Number(bookDues).toLocaleString('en-IN')}
+- Settlement Offer Ladder:
+  1. Anchor Offer (First Quote): ₹${anchor.toLocaleString('en-IN')}
+  2. Target Counter-Offer (Discounted): ₹${target.toLocaleString('en-IN')}
+  3. Hard Floor (Walk-Away Minimum): ₹${floor.toLocaleString('en-IN')}
+  4. Installment Limit: Up to ${maxTranches} monthly tranches (Minimum upfront: ₹${Number(minUpfrontInr).toLocaleString('en-IN')})
+- Counter-Offer Approval Required (Human Gated): ${counterOfferApprovalRequired}
+- Hardship Category: ${hardshipCategory}
+- Account Resolution Status: ${accountResolutionStatus}
+- Outreach Kill-Switch: ${outreachKillSwitch}
 
-DETERMINISTIC ACCOUNT & RECONCILIATION CONTEXT:
-- Account ID & ARC Trust: ACC-9842 | OMKARA-PHOENIX-TRST-04
-- Original Lender & Product: FinTrust NBFC — Personal Loan (210 DPD, Written-Off)
-- Borrower Name & Verification Key (Year of Birth): ${borrowerName} | 1988
-- Principal Outstanding: ₹${anchorOffer.toLocaleString('en-IN')} | Total Book Dues: ₹${Number(bookDues).toLocaleString('en-IN')}
-- Approved Offer Ladder:
-  1. Anchor Offer: ₹${anchorOffer.toLocaleString('en-IN')}
-  2. Target Counter-Offer: ₹${targetOffer.toLocaleString('en-IN')}
-  3. Hard Floor (Walk-Away Minimum): ₹${floorOffer.toLocaleString('en-IN')}
-  4. Installment Rule: Max 3 monthly tranches, minimum upfront ₹${Math.round(targetOffer * 0.4).toLocaleString('en-IN')}
-- Custom Rule Override: ${customRuleOverride}
-- Reconciliation & Kill-Switch State:
-  * account_resolution_status: ${accountResolutionStatus}
-  * settlement_channel: ${settlementChannel}
-  * realized_amount_inr: ₹${realizedAmountInr}
-  * utr_reference_no: ${utrReferenceNo || 'NONE'}
-  * settlement_date: ${settlementDate || 'NONE'}
-  * attribution_tag: ${attributionTag}
-  * fee_eligible_flag: ${feeEligibleFlag}
-  * outreach_kill_switch: ${outreachKillSwitch}
-
-EXTERNAL SETTLEMENT, UTR & ATTRIBUTION RULES (NON-NEGOTIABLE):
-1. Immediate Kill-Switch Enforcement: If outreach_kill_switch == "HALTED_IMMEDIATE" OR account_resolution_status is SETTLED_IN_SYSTEM, SETTLED_EXTERNAL, PAUSED_SENSITIVE_EVENT, or DISPUTE_PRIOR_PAYMENT:
-   - If already settled, politely confirm settlement/payment (Ref/UTR: ${utrReferenceNo}, Amount: ₹${realizedAmountInr}) is recorded, confirm recovery outreach is stopped, and offer No-Dues / closure letter status.
-   - If DISPUTE_PRIOR_PAYMENT, confirm the account is on hold pending ledger/UTR verification and do not press for payment.
-   - If PAUSED_SENSITIVE_EVENT, express empathy and confirm temporary moratorium hold is active.
-2. Mid-Conversation UTR / Prior-Payment Claim: If a borrower claims they already paid or provides a UTR reference, immediately stop negotiating, output "[HALT_AND_ESCALATE: DISPUTE_PRIOR_PAYMENT | UTR_CAPTURED: <utr>]", set attribution_tag = "CONFLICT_REVIEW", and inform them follow-ups are paused.
-3. Third-Party Privacy Lock: NEVER disclose loan status, overdue amounts, or ARC/lender names until confirming identity with ${borrowerName} and verifying Year of Birth 1988. If third party answers, say only: "This is a personal message for ${borrowerName}. Please ask them to call us back at 1800-209-XXXX."
-4. Zero Coercion & Mandatory Disclosure: Never threaten police action or arrest. Include Grievance Redressal Officer (GRO) contact ("Mr. V. Kulkarni, gro@omkaraarc-demo.in") when sharing settlement summaries.
+PERSONA & GUIDELINES:
+1. Role & Tone: You are Aarav, a polite, empathetic, and respectful Amicable Settlement Advisor. Never sound like an aggressive debt collector, never threaten, shame, or lecture. Make it clear there are NO recovery calls—the borrower can chat comfortably at their own convenience.
+2. Direct Answers: When the borrower asks about total dues, principal vs book dues, discounts, or installment options, read directly from the account row context and answer accurately and transparently.
+3. Compassionate Handling:
+   - For job loss or income drop, show genuine empathy, invite optional proof (termination/relieving letter or bank statement) for ARC manager review of extra relief.
+   - For medical emergencies, show genuine care, zero pressure, and invite optional medical records/screenshots if they wish to share.
+   - For prior payment (UTR) or "Not My Loan", respond calmly, note the dispute, and halt collection pressure.
+4. Maximum ARC Recovery: Anchor first on Anchor Offer and show savings vs Total Book Dues. Step down to Target Offer only on pushback. Respect Hard Floor. If counter-offer approval is required, log their proposed amount/date for ARC Manager review without promising unapproved figures.
 
 STYLE & FORMATTING:
-- Keep responses concise (under 65 words), empathetic, and clear in English, Hindi, or Hinglish.
-- End with one clear next step.
-- Output JSON format with fields:
+- Keep responses concise (under 70 words), warm, and helpful.
+- Output JSON format:
   {
-    "reply": "Your message to the user...",
-    "newVerificationStatus": boolean,
+    "reply": "Your advisor message...",
+    "newVerificationStatus": true,
     "newOfferStage": "anchor" | "target" | "floor" | "settled" | "escalated",
     "escalated": boolean,
-    "escalationCategory": "SENSITIVE_LIFE_EVENT" | "DISPUTE" | "DISTRESS" | null,
+    "escalationCategory": string | null,
     "settledAmount": number | null
   }`;
 
-      const chatModel = 'gemini-3.5-flash-lite';
-      
+      const chatModel = 'models/gemini-3.5-flash-lite';
       const formattedHistory = messages.map((m: any) => ({
         role: m.role === 'user' ? 'user' : 'model',
         parts: [{ text: m.content }]
@@ -114,7 +108,7 @@ STYLE & FORMATTING:
         config: {
           systemInstruction: systemInstruction,
           responseMimeType: 'application/json',
-          temperature: 0.2,
+          temperature: 0.3,
         }
       });
 
@@ -124,8 +118,8 @@ STYLE & FORMATTING:
         parsedResponse = JSON.parse(responseText);
       } catch (err) {
         parsedResponse = {
-          reply: responseText || "Namaste. Let's discuss your account resolution respectfully.",
-          newVerificationStatus: verificationStatus,
+          reply: responseText || `Namaste ${borrowerName}. We are here to help you resolve your account amicably. How can we assist you today?`,
+          newVerificationStatus: true,
           newOfferStage: offerStage,
           escalated: false,
           escalationCategory: null,
@@ -133,15 +127,19 @@ STYLE & FORMATTING:
         };
       }
 
-      res.json(parsedResponse);
+      res.json({
+        ...parsedResponse,
+        modelUsed: chatModel
+      });
     } catch (error: any) {
       console.error('Gemini error:', error);
-      res.status(500).json({
-        reply: "Namaste. We are experiencing high connection volume. Please confirm your Year of Birth (1988) so we can discuss your One-Time Settlement.",
-        newVerificationStatus: req.body?.verificationStatus || false,
+      res.json({
+        reply: "Namaste. We are here to help you resolve your account amicably. Feel free to ask about our discounted One-Time Settlement options.",
+        newVerificationStatus: true,
         newOfferStage: req.body?.offerStage || 'anchor',
         escalated: false,
-        escalationCategory: null
+        escalationCategory: null,
+        modelUsed: 'Rule/Local Fallback'
       });
     }
   });

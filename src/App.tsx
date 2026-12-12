@@ -15,6 +15,7 @@ interface Message {
   timestamp: string;
   stage?: string;
   escalated?: boolean;
+  modelUsed?: string;
 }
 
 export default function App() {
@@ -38,10 +39,63 @@ export default function App() {
   // Accounts & Master state
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [selectedAccountIdx, setSelectedAccountIdx] = useState(0);
+  const [selectedTestTag, setSelectedTestTag] = useState<string>('ALL');
   const [backups, setBackups] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
+  const [lastModelUsed, setLastModelUsed] = useState<string>('models/gemini-3.5-flash-lite');
+
+  const getEligibleTags = (acc: AccountRecord): string[] => {
+    const tags: string[] = [];
+    const status = (acc.account_resolution_status || acc.status || '').toUpperCase();
+    const killSwitch = (acc.outreach_kill_switch || '').toUpperCase();
+    const archetype = (acc.borrower_response_archetype || '').toUpperCase();
+    const ptpMissed = (acc.ptp_missed_flag || '').toUpperCase();
+    const gated = (acc.counter_offer_approval_required || '').toUpperCase();
+    const hardshipCat = (acc.hardship_category || '').toUpperCase();
+
+    // ACTIVE
+    if ((status.includes('ACTIVE') || status === 'ACTIVE_AI_OUTREACH') && killSwitch === 'ACTIVE') {
+      tags.push('ACTIVE');
+    }
+
+    // PTP
+    if (archetype === 'PTP_COMMITTED' || ptpMissed === 'YES' || ptpMissed === 'TRUE' || (acc.committed_or_proposed_inr && acc.committed_or_proposed_inr > 0)) {
+      tags.push('PTP');
+    }
+
+    // GATED
+    if (gated === 'YES' || status === 'PENDING_MANAGER_QUOTE_APPROVAL') {
+      tags.push('GATED');
+    }
+
+    // HARDSHIP
+    if (hardshipCat && hardshipCat !== 'NONE' && hardshipCat !== 'NOT APPLICABLE' && hardshipCat !== '') {
+      tags.push('HARDSHIP');
+    }
+
+    // DISPUTE_OR_HALTED
+    if (
+      ['ALREADY_PAID', 'NOT_MY_LOAN', 'MORATORIUM_HOLD'].includes(archetype) ||
+      killSwitch === 'HALTED_IMMEDIATE' ||
+      status.includes('DISPUTE') ||
+      status.includes('SETTLED') ||
+      status.includes('HALTED')
+    ) {
+      tags.push('DISPUTE_OR_HALTED');
+    }
+
+    if (tags.length === 0) {
+      tags.push('ACTIVE');
+    }
+
+    return Array.from(new Set(tags));
+  };
+
+  const filteredAccounts = selectedTestTag === 'ALL'
+    ? accounts
+    : accounts.filter(acc => getEligibleTags(acc).includes(selectedTestTag));
 
   // Add Demo Account Modal State
   const [showAddModal, setShowAddModal] = useState(false);
@@ -141,6 +195,32 @@ export default function App() {
       loadData();
     }
   };
+
+  const resetChatForAccount = (acc: AccountRecord) => {
+    const opening = `Namaste ${acc.borrower_name}. This is Aarav, Amicable Settlement Advisor from SettleSphere Resolution Desk for Omkara ARC / Phoenix ARC. Regarding your ${acc.product_type} account (${acc.account_id}), we are reaching out with a friendly One-Time Settlement (OTS) offer to close your account amicably. Please note there are no recovery calls—feel free to chat comfortably here at your convenience. Your total dues stand at ₹${acc.total_book_dues?.toLocaleString('en-IN') || '1,00,000'}, and we can close this completely for an anchor settlement of ₹${acc.anchor_offer_inr?.toLocaleString('en-IN') || acc.principal?.toLocaleString() || '85,000'}. How can we assist you today?`;
+
+    setMessages([
+      {
+        id: Date.now().toString(),
+        role: 'assistant',
+        content: opening,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        stage: 'anchor',
+        modelUsed: 'Rule/Local Fallback'
+      }
+    ]);
+    setIsVerified(true);
+    setOfferStage('anchor');
+    setInputMessage('');
+    setEscalatedCategory(null);
+    setSettledAmount(null);
+  };
+
+  useEffect(() => {
+    if (accounts.length > 0) {
+      resetChatForAccount(activeAccount);
+    }
+  }, [selectedAccountIdx]);
 
   const activeAccount = accounts[selectedAccountIdx] || accounts[0] || {
     account_id: 'ACC-9842',
@@ -282,7 +362,15 @@ export default function App() {
           bookDues: activeAccount.total_book_dues,
           accountResolutionStatus: activeAccount.account_resolution_status,
           outreachKillSwitch: activeAccount.outreach_kill_switch,
-          customRuleOverride: activeAccount.manager_rule_tag
+          customRuleOverride: activeAccount.manager_rule_tag,
+          anchorOfferInr: activeAccount.anchor_offer_inr,
+          targetOfferInr: activeAccount.target_offer_inr,
+          hardFloorInr: activeAccount.hard_floor_inr,
+          maxTranches: activeAccount.max_tranches,
+          minUpfrontInr: activeAccount.min_upfront_inr,
+          counterOfferApprovalRequired: activeAccount.counter_offer_approval_required,
+          hardshipCategory: activeAccount.hardship_category,
+          ptpMissedFlag: activeAccount.ptp_missed_flag
         })
       });
 
@@ -298,6 +386,7 @@ export default function App() {
       };
 
       setMessages(prev => [...prev, botMsg]);
+      if (data.modelUsed) setLastModelUsed(data.modelUsed);
       
       if (data.newVerificationStatus !== undefined) setIsVerified(data.newVerificationStatus);
       if (data.newOfferStage) setOfferStage(data.newOfferStage);
@@ -648,57 +737,19 @@ export default function App() {
         {/* =================================================================== */}
         {activeTab === 'whatsapp_agent' && (
           <div className="space-y-6 flex-1 flex flex-col">
-            {/* Scenario Sub-Tabs (Responsive horizontal scroll) */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex items-center gap-2 overflow-x-auto scrollbar-none">
-              <span className="text-xs font-bold text-slate-400 uppercase px-2 shrink-0">Scenarios:</span>
-              <button
-                onClick={() => setWhatsappSubTab('negotiation')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'negotiation' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
-              >
-                1. Active Negotiation
-              </button>
-              <button
-                onClick={() => setWhatsappSubTab('gated_approval')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'gated_approval' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
-              >
-                2. Human-Gated Counter-Offer
-              </button>
-              <button
-                onClick={() => setWhatsappSubTab('hardship_upload')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'hardship_upload' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
-              >
-                3. Hardship &amp; GCS Upload
-              </button>
-              <button
-                onClick={() => setWhatsappSubTab('ptp_followup')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'ptp_followup' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
-              >
-                4. Missed PTP Follow-up
-              </button>
-              <button
-                onClick={() => setWhatsappSubTab('utr_dispute')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'utr_dispute' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
-              >
-                5. Prior-Payment UTR Dispute
-              </button>
-              <button
-                onClick={() => setWhatsappSubTab('not_my_loan')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition shrink-0 cursor-pointer ${whatsappSubTab === 'not_my_loan' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300 hover:bg-slate-800'}`}
-              >
-                6. "Not My Loan"
-              </button>
-            </div>
-
-            {/* Scenario Context Banner */}
+            {/* Account Selector Banner (Full Pool, Autonomous Routing) */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold shrink-0">
                   {selectedAccountIdx + 1}
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="font-bold text-white text-sm">{activeAccount.borrower_name}</h3>
                     <span className="text-xs font-mono text-slate-400">({activeAccount.account_id})</span>
+                    <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full text-[10px] font-mono font-bold">
+                      {getEligibleTags(activeAccount).join(' + ')}
+                    </span>
                   </div>
                   <p className="text-xs text-slate-400">
                     Product: {activeAccount.product_type} • DPD: {activeAccount.dpd} • Principal: ₹{activeAccount.principal?.toLocaleString()} • Status: <strong className="text-emerald-400">{activeAccount.status}</strong>
@@ -712,11 +763,14 @@ export default function App() {
                   onChange={(e) => setSelectedAccountIdx(Number(e.target.value))}
                   className="w-full sm:w-auto bg-slate-950 border border-slate-800 text-xs text-slate-200 rounded-xl px-3 py-2 focus:outline-none"
                 >
-                  {accounts.map((acc, idx) => (
-                    <option key={acc.account_id || idx} value={idx}>
-                      #{idx + 1} - {acc.borrower_name} ({acc.account_id} - {acc.status})
-                    </option>
-                  ))}
+                  {accounts.map((acc, idx) => {
+                    const tags = getEligibleTags(acc).join(' + ');
+                    return (
+                      <option key={acc.account_id || idx} value={idx}>
+                        #{idx + 1} - {acc.borrower_name} ({acc.account_id} — [{tags}])
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
             </div>
@@ -769,12 +823,106 @@ export default function App() {
                     </div>
                     <div>
                       <h4 className="font-semibold text-white text-sm">WhatsApp Business • Aarav (SettleSphere AI)</h4>
-                      <p className="text-[11px] text-slate-400">Scenario Mode: <strong className="text-emerald-400">{whatsappSubTab.toUpperCase()}</strong></p>
+                      <p className="text-[11px] text-slate-400">AI Model: <strong className="text-emerald-400">{lastModelUsed}</strong></p>
                     </div>
                   </div>
                   <span className="hidden sm:inline-block text-xs font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-1 rounded-full">
                     End-to-End Encrypted
                   </span>
+                </div>
+
+                {/* Scenario Quick Action Toolbar */}
+                <div className="bg-slate-950 px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold text-slate-400 uppercase">Quick Actions:</span>
+                  
+                  {whatsappSubTab === 'gated_approval' && (
+                    <button
+                      onClick={async () => {
+                        await updateAccountRecord(activeAccount.account_id, {
+                          counter_offer_approval_required: 'No',
+                          manager_doc_verified: 'Yes',
+                          account_resolution_status: 'ACTIVE_AI_OUTREACH'
+                        });
+                        await logAuditTrail(`ARC Manager approved counter-offer for ${activeAccount.account_id}`, 'success');
+                        loadData();
+                        setMessages(prev => [...prev, {
+                          id: Date.now().toString(),
+                          role: 'assistant',
+                          content: `[ARC MANAGER APPROVED]: Counter-offer approval granted for ${activeAccount.borrower_name}. Your approved One-Time Settlement quote of ₹${activeAccount.target_offer_inr?.toLocaleString() || '45,000'} is now unlocked. You can complete payment via UPI.`,
+                          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                          stage: 'target'
+                        }]);
+                      }}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Approve Counter-Offer (Manager Sign-Off)
+                    </button>
+                  )}
+
+                  {(whatsappSubTab === 'negotiation' || whatsappSubTab === 'ptp_followup') && (
+                    <button
+                      onClick={async () => {
+                        const settledAmt = Number(activeAccount.target_offer_inr || activeAccount.principal || 50000);
+                        await updateAccountRecord(activeAccount.account_id, {
+                          account_resolution_status: 'SETTLED_IN_SYSTEM',
+                          settlement_channel: 'WHATSAPP_UPI_LINK',
+                          realized_amount_inr: settledAmt,
+                          utr_reference_no: `UPI-SETTLE-${Math.floor(100000 + Math.random() * 900000)}`,
+                          settlement_date: new Date().toISOString().split('T')[0],
+                          attribution_tag: 'ATTRIBUTED_ASSISTED',
+                          fee_eligible_flag: 'Yes',
+                          outreach_kill_switch: 'HALTED_IMMEDIATE'
+                        });
+                        await logAuditTrail(`WhatsApp UPI payment confirmed for ${activeAccount.account_id}: ₹${settledAmt}`, 'success');
+                        loadData();
+                        setMessages(prev => [...prev, {
+                          id: Date.now().toString(),
+                          role: 'assistant',
+                          content: `[PAYMENT CONFIRMED VIA UPI]: We have received your payment of ₹${settledAmt.toLocaleString('en-IN')}. Account ${activeAccount.account_id} is successfully settled! No-Dues letter dispatched.`,
+                          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                          stage: 'settled'
+                        }]);
+                      }}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Simulate WhatsApp UPI Payment &amp; Close
+                    </button>
+                  )}
+
+                  {(whatsappSubTab === 'utr_dispute' || whatsappSubTab === 'not_my_loan') && (
+                    <button
+                      onClick={async () => {
+                        await updateAccountRecord(activeAccount.account_id, {
+                          account_resolution_status: 'DISPUTE_PRIOR_PAYMENT',
+                          attribution_tag: 'CONFLICT_REVIEW',
+                          outreach_kill_switch: 'HALTED_IMMEDIATE'
+                        });
+                        await logAuditTrail(`Conflict review initiated & outreach halted for ${activeAccount.account_id}`, 'danger');
+                        loadData();
+                        setMessages(prev => [...prev, {
+                          id: Date.now().toString(),
+                          role: 'assistant',
+                          content: `[OUTREACH HALTED]: Dispute / UTR verification logged for ${activeAccount.account_id}. Automated WhatsApp outreach has been immediately suspended for conflict review.`,
+                          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                          stage: 'escalated'
+                        }]);
+                      }}
+                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow"
+                    >
+                      <AlertOctagon className="w-3.5 h-3.5" />
+                      Mark Dispute &amp; Halt Outreach
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => resetChatForAccount(activeAccount)}
+                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ml-auto"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Reset Chat
+                  </button>
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gradient-to-b from-slate-950/60 to-slate-900">
