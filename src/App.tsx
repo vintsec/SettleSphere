@@ -374,7 +374,7 @@ export default function App() {
         })
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       
       const botMsg: Message = {
         id: (Date.now() + 1).toString(),
