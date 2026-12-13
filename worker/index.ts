@@ -8,6 +8,7 @@ export interface Env {
   CF_API_TOKEN?: string;
   GEMINI_API_KEY?: string;
   FIREBASE_PROJECT_ID?: string;
+  FIREBASE_DATABASE_ID?: string;
   FIREBASE_API_KEY?: string;
   FIRESTORE_BEARER_TOKEN?: string;
   AI?: any;
@@ -45,7 +46,8 @@ export default {
         } = body;
 
         // Optionally enrich from Firestore if accountId is provided
-        if (accountId && env.FIREBASE_PROJECT_ID) {
+        const projectId = env.FIREBASE_PROJECT_ID || (typeof process !== 'undefined' ? process.env.FIREBASE_PROJECT_ID : undefined);
+        if (accountId && projectId) {
           const fsDoc = await fetchFirestoreDocument(env, 'accounts', accountId);
           if (fsDoc) {
             borrowerName = fsDoc.borrower_name || borrowerName;
@@ -110,10 +112,15 @@ STYLE & FORMATTING:
         let rawReplyText = '';
         let modelUsed = '';
 
+        const cfAccountId = env.CF_ACCOUNT_ID || (typeof process !== 'undefined' ? process.env.CF_ACCOUNT_ID : undefined) || 'cdf1d0e3ed63cc0c00ed83f14f1110be';
+        const cfGatewayId = env.CF_GATEWAY_ID || (typeof process !== 'undefined' ? process.env.CF_GATEWAY_ID : undefined) || 'master-gateway';
+        const cfApiToken = env.CF_API_TOKEN || (typeof process !== 'undefined' ? process.env.CF_API_TOKEN : undefined);
+        const geminiApiKey = env.GEMINI_API_KEY || (typeof process !== 'undefined' ? process.env.GEMINI_API_KEY : undefined);
+
         // 1. Try Cloudflare AI Gateway (custom/my-auto)
-        if (env.CF_ACCOUNT_ID && env.CF_GATEWAY_ID && env.CF_API_TOKEN) {
+        if (cfAccountId && cfGatewayId && cfApiToken) {
           try {
-            const gatewayUrl = `https://gateway.ai.cloudflare.com/v1/${env.CF_ACCOUNT_ID}/${env.CF_GATEWAY_ID}/compat/chat/completions`;
+            const gatewayUrl = `https://gateway.ai.cloudflare.com/v1/${cfAccountId}/${cfGatewayId}/compat/chat/completions`;
             const formattedMessages = [
               { role: 'system', content: systemInstruction },
               ...messages.map((m: any) => ({
@@ -125,7 +132,7 @@ STYLE & FORMATTING:
             const gwRes = await fetch(gatewayUrl, {
               method: 'POST',
               headers: {
-                'Authorization': `Bearer ${env.CF_API_TOKEN}`,
+                'Authorization': `Bearer ${cfApiToken}`,
                 'Content-Type': 'application/json'
               },
               body: JSON.stringify({
@@ -172,9 +179,9 @@ STYLE & FORMATTING:
         }
 
         // 3. Try Google Gemini SDK if GEMINI_API_KEY is available
-        if (!rawReplyText && env.GEMINI_API_KEY) {
+        if (!rawReplyText && geminiApiKey) {
           try {
-            const aiClient = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+            const aiClient = new GoogleGenAI({ apiKey: geminiApiKey });
             const chatModel = 'models/gemini-3.5-flash-lite';
             const formattedHistory = messages.map((m: any) => ({
               role: m.role === 'user' ? 'user' : 'model',
@@ -202,7 +209,6 @@ STYLE & FORMATTING:
         let parsedResponse: any = {};
         if (rawReplyText) {
           try {
-            // Strip markdown code fences if present
             let cleaned = rawReplyText.trim();
             if (cleaned.startsWith('```json')) {
               cleaned = cleaned.replace(/^```json/, '').replace(/```$/, '').trim();
@@ -266,7 +272,7 @@ STYLE & FORMATTING:
       try {
         return await env.ASSETS.fetch(request);
       } catch (e) {
-        // Fallback to 404 or index
+        // Fallback
       }
     }
 

@@ -1,5 +1,6 @@
 export interface FirestoreEnv {
   FIREBASE_PROJECT_ID?: string;
+  FIREBASE_DATABASE_ID?: string;
   FIREBASE_API_KEY?: string;
   FIRESTORE_BEARER_TOKEN?: string;
 }
@@ -18,6 +19,7 @@ export async function fetchFirestoreDocument(
   documentId: string
 ): Promise<any | null> {
   const projectId = env.FIREBASE_PROJECT_ID || (typeof process !== 'undefined' ? process.env.FIREBASE_PROJECT_ID : undefined) || 'athletic-shade-bg33w';
+  const databaseId = env.FIREBASE_DATABASE_ID || (typeof process !== 'undefined' ? process.env.FIREBASE_DATABASE_ID : undefined) || (projectId === 'athletic-shade-bg33w' ? 'ai-studio-settlesphereaide-1e8230c9-2876-418d-9011-a4f96252e395' : '(default)');
   const apiKey = env.FIREBASE_API_KEY || (typeof process !== 'undefined' ? process.env.FIREBASE_API_KEY : undefined);
   const bearerToken = env.FIRESTORE_BEARER_TOKEN || (typeof process !== 'undefined' ? process.env.FIRESTORE_BEARER_TOKEN : undefined);
 
@@ -33,9 +35,9 @@ export async function fetchFirestoreDocument(
   }
 
   try {
-    let url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collection}/${documentId}`;
+    let url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${encodeURIComponent(databaseId)}/documents/${collection}/${documentId}`;
     if (apiKey) {
-      url += `?key=${apiKey}`;
+      url += `?key=${encodeURIComponent(apiKey)}`;
     }
 
     const headers: Record<string, string> = {
@@ -73,15 +75,16 @@ export async function upsertFirestoreDocument(
   fieldsData: Record<string, any>
 ): Promise<boolean> {
   const projectId = env.FIREBASE_PROJECT_ID || (typeof process !== 'undefined' ? process.env.FIREBASE_PROJECT_ID : undefined) || 'athletic-shade-bg33w';
+  const databaseId = env.FIREBASE_DATABASE_ID || (typeof process !== 'undefined' ? process.env.FIREBASE_DATABASE_ID : undefined) || (projectId === 'athletic-shade-bg33w' ? 'ai-studio-settlesphereaide-1e8230c9-2876-418d-9011-a4f96252e395' : '(default)');
   const apiKey = env.FIREBASE_API_KEY || (typeof process !== 'undefined' ? process.env.FIREBASE_API_KEY : undefined);
   const bearerToken = env.FIRESTORE_BEARER_TOKEN || (typeof process !== 'undefined' ? process.env.FIRESTORE_BEARER_TOKEN : undefined);
 
   if (!projectId) return false;
 
   try {
-    let url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collection}/${documentId}`;
+    let url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${encodeURIComponent(databaseId)}/documents/${collection}/${documentId}`;
     if (apiKey) {
-      url += `?key=${apiKey}`;
+      url += `?key=${encodeURIComponent(apiKey)}`;
     }
 
     const headers: Record<string, string> = {

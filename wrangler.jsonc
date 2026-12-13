@@ -7,14 +7,10 @@
   "vars": {
     "CF_ACCOUNT_ID": "cdf1d0e3ed63cc0c00ed83f14f1110be",
     "CF_GATEWAY_ID": "master-gateway",
-    "FIREBASE_PROJECT_ID": "athletic-shade-bg33w"
-  },
-  "secrets": {
-    "required": [
-      "CF_API_TOKEN",
-      "FIREBASE_API_KEY",
-      "FIRESTORE_BEARER_TOKEN"
-    ]
+    "FIREBASE_PROJECT_ID": "athletic-shade-bg33w",
+    "FIREBASE_DATABASE_ID": "ai-studio-settlesphereaide-1e8230c9-2876-418d-9011-a4f96252e395",
+    "FIREBASE_AUTH_DOMAIN": "athletic-shade-bg33w.firebaseapp.com",
+    "FIREBASE_STORAGE_BUCKET": "athletic-shade-bg33w.firebasestorage.app"
   },
   "observability": {
     "enabled": true
