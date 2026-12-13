@@ -7,6 +7,7 @@ export interface Env {
   CF_GATEWAY_ID?: string;
   CF_API_TOKEN?: string;
   GEMINI_API_KEY?: string;
+  VITE_GEMINI_API_KEY?: string;
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_DATABASE_ID?: string;
   FIREBASE_API_KEY?: string;
@@ -115,10 +116,37 @@ STYLE & FORMATTING:
         const cfAccountId = env.CF_ACCOUNT_ID || (typeof process !== 'undefined' ? process.env.CF_ACCOUNT_ID : undefined) || 'cdf1d0e3ed63cc0c00ed83f14f1110be';
         const cfGatewayId = env.CF_GATEWAY_ID || (typeof process !== 'undefined' ? process.env.CF_GATEWAY_ID : undefined) || 'master-gateway';
         const cfApiToken = env.CF_API_TOKEN || (typeof process !== 'undefined' ? process.env.CF_API_TOKEN : undefined);
-        const geminiApiKey = env.GEMINI_API_KEY || (typeof process !== 'undefined' ? process.env.GEMINI_API_KEY : undefined);
+        const geminiApiKey = env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY || (typeof process !== 'undefined' ? (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY) : undefined);
 
-        // 1. Try Cloudflare AI Gateway (custom/my-auto)
-        if (cfAccountId && cfGatewayId && cfApiToken) {
+        // 1. Try Google Gemini SDK first if GEMINI_API_KEY is available
+        if (!rawReplyText && geminiApiKey) {
+          try {
+            const aiClient = new GoogleGenAI({ apiKey: geminiApiKey });
+            const chatModel = 'models/gemini-3.5-flash-lite';
+            const formattedHistory = messages.map((m: any) => ({
+              role: m.role === 'user' ? 'user' : 'model',
+              parts: [{ text: m.content }]
+            }));
+
+            const response = await aiClient.models.generateContent({
+              model: chatModel,
+              contents: formattedHistory,
+              config: {
+                systemInstruction: systemInstruction,
+                responseMimeType: 'application/json',
+                temperature: 0.3,
+              }
+            });
+
+            rawReplyText = response.text || '';
+            modelUsed = chatModel;
+          } catch (geminiErr) {
+            console.warn('Gemini SDK call failed, trying fallbacks:', geminiErr);
+          }
+        }
+
+        // 2. Try Cloudflare AI Gateway (custom/my-auto) if Gemini didn't return text
+        if (!rawReplyText && cfAccountId && cfGatewayId && cfApiToken) {
           try {
             const gatewayUrl = `https://gateway.ai.cloudflare.com/v1/${cfAccountId}/${cfGatewayId}/compat/chat/completions`;
             const formattedMessages = [
@@ -151,11 +179,11 @@ STYLE & FORMATTING:
               modelUsed = gwJson.model || 'custom/my-auto';
             }
           } catch (gwErr) {
-            console.warn('AI Gateway call failed, trying fallbacks:', gwErr);
+            console.warn('AI Gateway call failed, trying Workers AI fallback:', gwErr);
           }
         }
 
-        // 2. Try Workers AI Binding (@cf/meta/llama-3.3-70b-instruct-fp8-fast)
+        // 3. Try Workers AI Binding (@cf/meta/llama-3.3-70b-instruct-fp8-fast)
         if (!rawReplyText && env.AI) {
           try {
             const aiMessages = [
@@ -175,33 +203,6 @@ STYLE & FORMATTING:
             modelUsed = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
           } catch (aiErr) {
             console.warn('Workers AI binding failed:', aiErr);
-          }
-        }
-
-        // 3. Try Google Gemini SDK if GEMINI_API_KEY is available
-        if (!rawReplyText && geminiApiKey) {
-          try {
-            const aiClient = new GoogleGenAI({ apiKey: geminiApiKey });
-            const chatModel = 'models/gemini-3.5-flash-lite';
-            const formattedHistory = messages.map((m: any) => ({
-              role: m.role === 'user' ? 'user' : 'model',
-              parts: [{ text: m.content }]
-            }));
-
-            const response = await aiClient.models.generateContent({
-              model: chatModel,
-              contents: formattedHistory,
-              config: {
-                systemInstruction: systemInstruction,
-                responseMimeType: 'application/json',
-                temperature: 0.3,
-              }
-            });
-
-            rawReplyText = response.text || '';
-            modelUsed = chatModel;
-          } catch (geminiErr) {
-            console.warn('Gemini SDK fallback failed:', geminiErr);
           }
         }
 
