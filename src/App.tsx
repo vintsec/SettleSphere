@@ -764,10 +764,9 @@ export default function App() {
                   className="w-full sm:w-auto bg-slate-950 border border-slate-800 text-xs text-slate-200 rounded-xl px-3 py-2 focus:outline-none"
                 >
                   {accounts.map((acc, idx) => {
-                    const tags = getEligibleTags(acc).join(' + ');
                     return (
                       <option key={acc.account_id || idx} value={idx}>
-                        #{idx + 1} - {acc.borrower_name} ({acc.account_id} — [{tags}])
+                        #{idx + 1} - {acc.borrower_name} ({acc.account_id} — {acc.product_type} • ₹{(acc.principal || 85000).toLocaleString('en-IN')})
                       </option>
                     );
                   })}

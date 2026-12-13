@@ -113,19 +113,7 @@ STYLE & FORMATTING:
       });
 
       const responseText = response.text || "{}";
-      let parsedResponse;
-      try {
-        parsedResponse = JSON.parse(responseText);
-      } catch (err) {
-        parsedResponse = {
-          reply: responseText || `Namaste ${borrowerName}. We are here to help you resolve your account amicably. How can we assist you today?`,
-          newVerificationStatus: true,
-          newOfferStage: offerStage,
-          escalated: false,
-          escalationCategory: null,
-          settledAmount: null
-        };
-      }
+      const parsedResponse = parseAiResponseToJSON(responseText, borrowerName, offerStage);
 
       res.json({
         ...parsedResponse,
@@ -161,6 +149,58 @@ STYLE & FORMATTING:
   app.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`SettleSphere server running on port ${PORT}`);
   });
+}
+
+function parseAiResponseToJSON(rawText: string, fallbackBorrower: string, defaultStage: string) {
+  let cleaned = (rawText || '').trim();
+  if (cleaned.startsWith('```json')) {
+    cleaned = cleaned.replace(/^```json/, '').replace(/```$/, '').trim();
+  } else if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```/, '').replace(/```$/, '').trim();
+  }
+
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (e) {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        parsed = JSON.parse(match[0]);
+      } catch (err2) {}
+    }
+  }
+
+  if (parsed && typeof parsed === 'object' && parsed.reply) {
+    return {
+      reply: String(parsed.reply),
+      newVerificationStatus: parsed.newVerificationStatus ?? true,
+      newOfferStage: parsed.newOfferStage || defaultStage,
+      escalated: parsed.escalated ?? false,
+      escalationCategory: parsed.escalationCategory || null,
+      settledAmount: parsed.settledAmount || null
+    };
+  }
+
+  let prose = cleaned.replace(/\{[\s\S]*\}/g, '').trim();
+  if (!prose) {
+    prose = cleaned;
+  }
+  prose = prose
+    .replace(/"reply"\s*:\s*"([^"]*)"/gi, '$1')
+    .replace(/"newOfferStage"\s*:\s*"[^"]*"/gi, '')
+    .replace(/"newVerificationStatus"\s*:\s*(true|false)/gi, '')
+    .replace(/["{}]/g, '')
+    .trim();
+
+  return {
+    reply: prose || `Namaste ${fallbackBorrower}. We are here to help you resolve your account amicably. How may we assist you today?`,
+    newVerificationStatus: true,
+    newOfferStage: defaultStage,
+    escalated: false,
+    escalationCategory: null,
+    settledAmount: null
+  };
 }
 
 startServer();

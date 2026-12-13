@@ -205,32 +205,9 @@ STYLE & FORMATTING:
           }
         }
 
-        // Parse JSON response or fallback
-        let parsedResponse: any = {};
-        if (rawReplyText) {
-          try {
-            let cleaned = rawReplyText.trim();
-            if (cleaned.startsWith('```json')) {
-              cleaned = cleaned.replace(/^```json/, '').replace(/```$/, '').trim();
-            } else if (cleaned.startsWith('```')) {
-              cleaned = cleaned.replace(/^```/, '').replace(/```$/, '').trim();
-            }
-            parsedResponse = JSON.parse(cleaned);
-          } catch (parseErr) {
-            parsedResponse = {
-              reply: rawReplyText,
-              newVerificationStatus: true,
-              newOfferStage: offerStage,
-              escalated: false,
-              escalationCategory: null,
-              settledAmount: null
-            };
-          }
-        }
-
-        if (!parsedResponse.reply) {
-          parsedResponse.reply = `Namaste ${borrowerName}. This is Aarav from SettleSphere. Regarding your ${productType} account (${accountId}), we are here to help you resolve your dues amicably. Your total dues stand at ₹${Number(bookDues).toLocaleString('en-IN')}, and we can close this with an anchor settlement of ₹${anchor.toLocaleString('en-IN')}. How may we assist you?`;
-          modelUsed = modelUsed || 'Rule/Local Fallback';
+        const parsedResponse = parseAiResponseToJSON(rawReplyText, borrowerName, offerStage);
+        if (!modelUsed) {
+          modelUsed = 'Rule/Local Fallback';
         }
 
         return new Response(
@@ -241,7 +218,7 @@ STYLE & FORMATTING:
             escalated: parsedResponse.escalated ?? false,
             escalationCategory: parsedResponse.escalationCategory || null,
             settledAmount: parsedResponse.settledAmount || null,
-            modelUsed: modelUsed || 'Rule/Local Fallback'
+            modelUsed: modelUsed
           }),
           {
             headers: { 'Content-Type': 'application/json' }
@@ -279,3 +256,56 @@ STYLE & FORMATTING:
     return new Response('Not Found', { status: 404 });
   }
 };
+
+function parseAiResponseToJSON(rawText: string, fallbackBorrower: string, defaultStage: string) {
+  let cleaned = (rawText || '').trim();
+  if (cleaned.startsWith('```json')) {
+    cleaned = cleaned.replace(/^```json/, '').replace(/```$/, '').trim();
+  } else if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```/, '').replace(/```$/, '').trim();
+  }
+
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (e) {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        parsed = JSON.parse(match[0]);
+      } catch (err2) {}
+    }
+  }
+
+  if (parsed && typeof parsed === 'object' && parsed.reply) {
+    return {
+      reply: String(parsed.reply),
+      newVerificationStatus: parsed.newVerificationStatus ?? true,
+      newOfferStage: parsed.newOfferStage || defaultStage,
+      escalated: parsed.escalated ?? false,
+      escalationCategory: parsed.escalationCategory || null,
+      settledAmount: parsed.settledAmount || null
+    };
+  }
+
+  let prose = cleaned.replace(/\{[\s\S]*\}/g, '').trim();
+  if (!prose) {
+    prose = cleaned;
+  }
+  prose = prose
+    .replace(/"reply"\s*:\s*"([^"]*)"/gi, '$1')
+    .replace(/"newOfferStage"\s*:\s*"[^"]*"/gi, '')
+    .replace(/"newVerificationStatus"\s*:\s*(true|false)/gi, '')
+    .replace(/["{}]/g, '')
+    .trim();
+
+  return {
+    reply: prose || `Namaste ${fallbackBorrower}. We are here to help you resolve your account amicably. How may we assist you today?`,
+    newVerificationStatus: true,
+    newOfferStage: defaultStage,
+    escalated: false,
+    escalationCategory: null,
+    settledAmount: null
+  };
+}
+
