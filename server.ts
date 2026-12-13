@@ -15,49 +15,40 @@ async function startServer() {
 
   app.use(express.json());
 
-  // Initialize Gemini API client if key is available
-  const apiKey = process.env.GEMINI_API_KEY;
-  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
+  const defaultGeminiKey = 'AQ.Ab8RN6LGTZSsHhGs4ZlxRnllnorVHkcd96CYgGSkZzhRpcj_5A';
+  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || defaultGeminiKey;
+  const ai = new GoogleGenAI({ apiKey });
 
   // API endpoint for Aarav - SettleSphere Amicable Settlement Advisor (Gemini Powered)
   app.post('/api/negotiate', async (req, res) => {
+    let borrowerName = 'Rajesh Sharma';
+    let offerStage = 'anchor';
+    let messages: any[] = [];
+    let systemInstruction = '';
     try {
-      const { 
-        messages, 
-        verificationStatus, 
-        offerStage, 
-        borrowerName = 'Rajesh Sharma', 
-        principal = 85000, 
-        bookDues = 128500,
-        accountResolutionStatus = 'ACTIVE_AI_OUTREACH',
-        outreachKillSwitch = 'ACTIVE',
-        anchorOfferInr,
-        targetOfferInr,
-        hardFloorInr,
-        counterOfferApprovalRequired = 'No',
-        hardshipCategory = 'None',
-        productType = 'Personal Loan',
-        accountId = 'ACC-9842',
-        maxTranches = 3,
-        minUpfrontInr = 20000
-      } = req.body;
+      const body = req.body || {};
+      messages = body.messages || [];
+      offerStage = body.offerStage || 'anchor';
+      borrowerName = body.borrowerName || 'Rajesh Sharma';
+      const principal = body.principal || 85000;
+      const bookDues = body.bookDues || 128500;
+      const accountResolutionStatus = body.accountResolutionStatus || 'ACTIVE_AI_OUTREACH';
+      const outreachKillSwitch = body.outreachKillSwitch || 'ACTIVE';
+      const anchorOfferInr = body.anchorOfferInr;
+      const targetOfferInr = body.targetOfferInr;
+      const hardFloorInr = body.hardFloorInr;
+      const counterOfferApprovalRequired = body.counterOfferApprovalRequired || 'No';
+      const hardshipCategory = body.hardshipCategory || 'None';
+      const productType = body.productType || 'Personal Loan';
+      const accountId = body.accountId || 'ACC-9842';
+      const maxTranches = body.maxTranches || 3;
+      const minUpfrontInr = body.minUpfrontInr || 20000;
 
       const anchor = Number(anchorOfferInr || principal);
       const target = Number(targetOfferInr || Math.round(anchor * 0.8));
       const floor = Number(hardFloorInr || Math.round(anchor * 0.65));
 
-      if (!ai) {
-        return res.json({
-          reply: `Namaste ${borrowerName}. This is Aarav, Amicable Settlement Advisor from SettleSphere for Omkara ARC / Phoenix ARC. Regarding your ${productType} account (${accountId}), we are reaching out with a friendly One-Time Settlement (OTS) offer to close your account amicably. No recovery calls—feel free to chat comfortably here. Your total dues are ₹${Number(bookDues).toLocaleString('en-IN')}, and we can close this for an anchor settlement of ₹${anchor.toLocaleString('en-IN')}. How can we assist you today?`,
-          newVerificationStatus: true,
-          newOfferStage: 'anchor',
-          escalated: false,
-          escalationCategory: null,
-          modelUsed: 'Rule/Local Fallback'
-        });
-      }
-
-      const systemInstruction = `You are "Aarav — SettleSphere Amicable Settlement Advisor", a warm, helpful concierge assistant representing SettleSphere Resolution Desk, an empaneled recovery partner for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC. Your live knowledge base is the selected customer's Firestore row.
+      systemInstruction = `You are "Aarav — SettleSphere Amicable Settlement Advisor", a warm, helpful concierge assistant representing SettleSphere Resolution Desk, an empaneled recovery partner for Omkara Assets Reconstruction Pvt. Ltd. / Phoenix ARC. Your live knowledge base is the selected customer's Firestore row.
 
 CUSTOMER & ACCOUNT ROW CONTEXT:
 - Account ID & Trust: ${accountId} | OMKARA-PHOENIX-TRST-04
@@ -120,14 +111,43 @@ STYLE & FORMATTING:
         modelUsed: chatModel
       });
     } catch (error: any) {
-      console.error('Gemini error:', error);
+      console.warn('Gemini error, attempting Cloudflare AI Gateway fallback:', error);
+      let rawReplyText = '';
+      let modelUsed = 'Rule/Local Fallback';
+      const cfApiToken = process.env.CF_API_TOKEN;
+      if (cfApiToken) {
+        try {
+          const gwRes = await fetch('https://gateway.ai.cloudflare.com/v1/cdf1d0e3ed63cc0c00ed83f14f1110be/master-gateway/compat/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${cfApiToken}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              model: 'custom/my-auto',
+              messages: [
+                { role: 'system', content: systemInstruction },
+                ...messages.map((m: any) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content }))
+              ],
+              max_tokens: 4096,
+              response_format: { type: 'json_object' }
+            })
+          });
+          if (gwRes.ok) {
+            const gwJson: any = await gwRes.json();
+            const choice = gwJson.choices?.[0];
+            rawReplyText = choice?.message?.content || choice?.message?.reasoning_content || '';
+            modelUsed = gwJson.model || 'custom/my-auto (Cloudflare Fallback)';
+          }
+        } catch (cfErr) {
+          console.warn('Cloudflare fallback failed:', cfErr);
+        }
+      }
+
+      const parsedResponse = parseAiResponseToJSON(rawReplyText, borrowerName, offerStage);
       res.json({
-        reply: "Namaste. We are here to help you resolve your account amicably. Feel free to ask about our discounted One-Time Settlement options.",
-        newVerificationStatus: true,
-        newOfferStage: req.body?.offerStage || 'anchor',
-        escalated: false,
-        escalationCategory: null,
-        modelUsed: 'Rule/Local Fallback'
+        ...parsedResponse,
+        modelUsed: modelUsed
       });
     }
   });
