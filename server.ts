@@ -15,9 +15,11 @@ async function startServer() {
 
   app.use(express.json());
 
-  const defaultGeminiKey = 'AQ.Ab8RN6LGTZSsHhGs4ZlxRnllnorVHkcd96CYgGSkZzhRpcj_5A';
-  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || defaultGeminiKey;
-  const ai = new GoogleGenAI({ apiKey });
+  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+  if (!apiKey) {
+    console.warn('GEMINI_API_KEY missing — falling back to Cloudflare AI Gateway');
+  }
+  const ai = new GoogleGenAI({ apiKey: apiKey || 'MISSING_KEY' });
 
   // API endpoint for Aarav - SettleSphere Amicable Settlement Advisor (Gemini Powered)
   app.post('/api/negotiate', async (req, res) => {
@@ -26,6 +28,10 @@ async function startServer() {
     let messages: any[] = [];
     let systemInstruction = '';
     try {
+      const apiKeyCheck = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+      if (!apiKeyCheck) {
+        throw new Error('GEMINI_API_KEY missing');
+      }
       const body = req.body || {};
       messages = body.messages || [];
       offerStage = body.offerStage || 'anchor';

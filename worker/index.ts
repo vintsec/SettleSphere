@@ -116,8 +116,10 @@ STYLE & FORMATTING:
         const cfAccountId = env.CF_ACCOUNT_ID || (typeof process !== 'undefined' ? process.env.CF_ACCOUNT_ID : undefined) || 'cdf1d0e3ed63cc0c00ed83f14f1110be';
         const cfGatewayId = env.CF_GATEWAY_ID || (typeof process !== 'undefined' ? process.env.CF_GATEWAY_ID : undefined) || 'master-gateway';
         const cfApiToken = env.CF_API_TOKEN || (typeof process !== 'undefined' ? process.env.CF_API_TOKEN : undefined);
-        const defaultGeminiKey = 'AQ.Ab8RN6LGTZSsHhGs4ZlxRnllnorVHkcd96CYgGSkZzhRpcj_5A';
-        const geminiApiKey = env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY || (typeof process !== 'undefined' ? (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY) : undefined) || defaultGeminiKey;
+        const geminiApiKey = env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY || (typeof process !== 'undefined' ? (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY) : undefined);
+        if (!geminiApiKey) {
+          console.warn('GEMINI_API_KEY missing — falling back to Cloudflare AI Gateway');
+        }
 
         // 1. Try Google Gemini SDK first if GEMINI_API_KEY is available
         if (!rawReplyText && geminiApiKey) {
